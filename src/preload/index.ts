@@ -94,6 +94,7 @@ const api: CtdApi = {
   startUpdate: (steps) => ipcRenderer.invoke('update:start', steps),
   stopUpdate: () => ipcRenderer.send('update:stop'),
   openReleasePage: () => ipcRenderer.invoke('update:openRelease'),
+  openLink: (url) => ipcRenderer.invoke('link:open', url),
   onUpdateState: (cb) => on('update:state', cb),
   onUpdateOutput: (cb) => on('update:output', cb),
 };

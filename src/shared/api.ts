@@ -504,6 +504,8 @@ export interface CtdApi {
   stopUpdate(): void;
   /** Rich psmux 릴리스 페이지를 기본 브라우저로(주소는 main 고정값). */
   openReleasePage(): Promise<boolean>;
+  /** 터미널 링크를 기본 브라우저로(main이 http·https만 허용, 그 외는 false). */
+  openLink(url: string): Promise<boolean>;
   onUpdateState(cb: (s: UpdateStateDto) => void): Unsub;
   /** 업데이트 명령 출력(stdout·stderr 바이트 그대로). */
   onUpdateOutput(cb: (data: Uint8Array) => void): Unsub;

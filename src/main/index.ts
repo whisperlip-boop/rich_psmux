@@ -32,6 +32,7 @@ import { isDefinitiveRefusal, judgeKill, judgeOwner, killProcessTree, queryProce
 import {
   buildRunning, filterExcluded, findRunning, isKillablePid, sessionFileOwns, isSafeSessionName, pidAlive, planStop, stopFailMessage, type RunningConversation, type StopFailCode, type StopPlan,
 } from './history/running';
+import { webUrl } from './externalUrl';
 import { errMsg, initLogger, log } from './logger';
 import { hasSession, listSessionNames, psmuxCli } from './psmux/cli';
 import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, resolveNode, resolvePsmux, resolveWinget, unreachableMsg, unreachableReason } from './psmux/env';
@@ -1514,6 +1515,25 @@ function registerIpc(): void {
       return true;
     } catch (e) {
       log('warn', `update: release page open failed: ${errMsg(e)}`);
+      return false;
+    }
+  });
+  // 터미널 링크 클릭(renderer에서 확인 후). 스킴 검증은 main에서
+  ipcMain.handle('link:open', async (_e, url: unknown) => {
+    const href = webUrl(url);
+    if (!href) {
+      // 주소 전체는 남기지 않는다(토큰이 섞일 수 있음). 스킴만
+      const scheme = typeof url === 'string' ? (/^[a-z][a-z0-9+.-]{0,31}:/i.exec(url)?.[0] ?? 'unparsable') : typeof url;
+      log('warn', `link: rejected url (scheme ${scheme})`);
+      return false;
+    }
+    try {
+      await shell.openExternal(href);
+      log('info', 'link: opened');
+      return true;
+    } catch {
+      // openExternal 오류 문구에 주소가 섞이지 않는다고 확신할 수 없어 고정 문구만
+      log('warn', 'link: open failed');
       return false;
     }
   });

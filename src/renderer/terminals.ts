@@ -7,6 +7,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 
 import type { CtdApi } from '../shared/api';
 import { HoldBuffer } from './holdBuffer';
+import { safeIpc } from './ipc';
 import { layoutFromCode } from './layout';
 
 declare global {
@@ -134,7 +135,7 @@ export function attachTerminal(tabId: string, pane: string, container: HTMLEleme
       allowProposedApi: true, // unicode11 활성화에 필요
       fontSize: font.size, fontFamily: font.family, lineHeight: 1.2, scrollback: 5000,
       theme: TERM_THEME, cursorBlink: false, macOptionIsMeta: false,
-      windowsPty: { backend: 'conpty' },
+      windowsPty: { backend: 'conpty' }, linkHandler: LINK_HANDLER,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -190,6 +191,22 @@ function swallowQueries(term: Terminal): void {
   for (const id of [4, 10, 11, 12]) p.registerOscHandler(id, (data) => data.includes('?'));
 }
 
+// OSC 8 링크: xterm 기본 처리기는 window.open을 쓰는데 main이 새 창을 막으므로 IPC로 기본 브라우저에 연다. 문구는 xterm 기본값과 동일
+const LINK_HANDLER = {
+  activate: (_e: MouseEvent, uri: string): void => {
+    // 확인창에는 정규화한 주소를 보인다(bidi·제어 문자가 퍼센트 인코딩되어 보이는 주소와 여는 주소가 같다)
+    let href: string;
+    try {
+      href = new URL(uri).href;
+    } catch {
+      return;
+    }
+    if (window.confirm(`Do you want to navigate to ${href}?\n\nWARNING: This link could potentially be dangerous`)) {
+      void safeIpc(() => window.ctd.openLink(href), false);
+    }
+  },
+};
+
 /** 칸 터미널 폐기(칸이 사라졌을 때). */
 export function disposeTerminal(tabId: string, pane: string): void {
   const k = key(tabId, pane);
@@ -222,7 +239,7 @@ export function attachUpdateTerminal(container: HTMLElement): PaneTerm {
     host.className = 'xterm-host';
     const term = new Terminal({
       cols: 80, rows: 24, allowProposedApi: true, fontSize: font.size, fontFamily: font.family, lineHeight: 1.2, scrollback: 10000,
-      theme: TERM_THEME, cursorBlink: false, cursorInactiveStyle: 'none', disableStdin: true, convertEol: true,
+      theme: TERM_THEME, cursorBlink: false, cursorInactiveStyle: 'none', disableStdin: true, convertEol: true, linkHandler: LINK_HANDLER,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
