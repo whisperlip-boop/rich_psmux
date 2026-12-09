@@ -1,5 +1,5 @@
 // 탭 바: 탭(상태 점·폴더명 (2)·읽지 않음 점·×=분리, 대화 기록이 없는 탭은 ×=바로 종료), 우클릭 메뉴(분리/알림 끄기/종료…), [+]·[▾](Claude만 메뉴),
-// 읽지 않음 수·작업 중 탭 경고, 레이아웃 선택기 1~5.
+// 읽지 않음 수·작업 중 탭 경고, 레이아웃 선택기 1~5, 추가 기능이 있으면 PIXEL 토글(켜면 1~5 숨김).
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
@@ -39,10 +39,13 @@ interface TabBarProps {
   /** Windows 알림을 끈 탭. */
   muted: Record<string, boolean>;
   onToggleMute: (id: string) => void;
+  /** PIXEL 토글(추가 기능이 등록됐고 활성 탭이 세션 탭일 때만). title은 추가 기능이 준 현재 언어 툴팁. */
+  pixel?: { on: boolean; title: string } | null;
+  onPixel?: () => void;
 }
 
 /** 탭 목록. */
-export function TabBar({ tabs, active, titleOf, onSelect, onNew, onNewPlain, recent, homeDir, busy, onDetach, onTerminate, isFresh, onExpand, layout, onLayout, extraTab = null, onCloseExtra, unread, muted, onToggleMute }: TabBarProps) {
+export function TabBar({ tabs, active, titleOf, onSelect, onNew, onNewPlain, recent, homeDir, busy, onDetach, onTerminate, isFresh, onExpand, layout, onLayout, extraTab = null, onCloseExtra, unread, muted, onToggleMute, pixel = null, onPixel }: TabBarProps) {
   const titles = tabTitles(tabs.map((t) => t.folder));
   const norm = (f: string): string => f.replace(/[\\/]+$/, '').toLowerCase();
   const plainRecent = recent.filter((f) => norm(f) !== norm(homeDir));
@@ -199,13 +202,22 @@ export function TabBar({ tabs, active, titleOf, onSelect, onNew, onNewPlain, rec
         <button class="unread-badge" title={t('tab.unreadTip')} onClick={() => onSelect(unreadTabs[0].tabId)}>{t('tab.unreadCount', { n: unreadTabs.length })}</button>
       )}
       {workingTabs >= 2 && <span class="warn-badge" title={t('tab.workingTip')}>{t('tab.working', { n: workingTabs })}</span>}
-      {/* 레이아웃 선택기 1~5 */}
-      <div class="layout-sel" role="group" aria-label={t('tab.layout')}>
-        {LAYOUTS.map((l) => (
-          <button key={l.id} class="layout-sel__btn" title={layoutTooltip(l.id)} aria-label={layoutTooltip(l.id)}
-            aria-pressed={layout === l.id} disabled={layout === null} onClick={() => onLayout(l.id)}>{l.id}</button>
-        ))}
-      </div>
+      {/* 레이아웃 선택기 1~5(사무실 보기에서는 숨김, 저장된 레이아웃은 그대로) */}
+      {!pixel?.on && (
+        <div class="layout-sel" role="group" aria-label={t('tab.layout')}>
+          {LAYOUTS.map((l) => (
+            <button key={l.id} class="layout-sel__btn" title={layoutTooltip(l.id)} aria-label={layoutTooltip(l.id)}
+              aria-pressed={layout === l.id} disabled={layout === null} onClick={() => onLayout(l.id)}>{l.id}</button>
+          ))}
+        </div>
+      )}
+      {/* 켜기/끄기 스위치. "PIXEL"은 고정 표시(번역하지 않음)이자 이름, 설명(title)은 추가 기능 문구. 상태는 색 없이도 손잡이 위치로 보인다 */}
+      {pixel && (
+        <button class="pixel-toggle" role="switch" aria-checked={pixel.on} title={pixel.title} onClick={onPixel}>
+          <span class="pixel-toggle__label">PIXEL</span>
+          <span class="pixel-toggle__track" aria-hidden="true"><span class="pixel-toggle__thumb" /></span>
+        </button>
+      )}
       {menu && (
         <div class="ctx-menu" role="menu" style={{ left: `${menu.x}px`, top: `${menu.y}px` }} onPointerDown={(e) => e.stopPropagation()}>
           <button role="menuitem" autoFocus disabled={menuTerminating} onClick={() => { setMenu(null); onDetach(menu.id); }}>{t(menuFresh ? 'tab.closeFresh' : 'tab.detach')}</button>

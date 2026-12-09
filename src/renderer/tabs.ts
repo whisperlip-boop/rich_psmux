@@ -2,7 +2,7 @@
 
 import type { TabStateDto } from '../shared/api';
 import type { StatusKind } from './components/StatusDot';
-import { clampMainRatio, DEFAULT_TAB_UI, normalizeLayout, type TabUi } from './layout';
+import { clampMainRatio, DEFAULT_TAB_UI, normalizeDockH, normalizeLayout, type TabUi } from './layout';
 import type { Slot } from './slots';
 
 /** 탭 상태 요약: 승인 대기 > 끊김 > 작업 중 > 대기. */
@@ -159,6 +159,11 @@ export function normalizeSavedTabUi(raw: unknown): SavedTabUi {
     activePane: typeof o.activePane === 'string' && /^%\d+$/.test(o.activePane) ? o.activePane : null,
     mainRatio: { 3: clampMainRatio(ratio[3] ?? DEFAULT_TAB_UI.mainRatio[3]), 4: clampMainRatio(ratio[4] ?? DEFAULT_TAB_UI.mainRatio[4]) },
   };
+  // 사무실 보기 값은 있을 때만 넣는다(없는 값 = 카드·기본 높이·펼침)
+  if (o.view === 'office') ui.view = 'office';
+  const dockH = normalizeDockH(o.dockH);
+  if (dockH !== undefined) ui.dockH = dockH;
+  if (o.dockCollapsed === true) ui.dockCollapsed = true;
   const slots: Slot[] = [];
   if (Array.isArray(o.slots)) {
     for (const s of o.slots.slice(0, 200)) {
@@ -172,9 +177,14 @@ export function normalizeSavedTabUi(raw: unknown): SavedTabUi {
   return { ui, slots, bannerDone: o.bannerDone === true, muted: o.muted === true };
 }
 
-/** 저장용 값(normalizeSavedTabUi의 역). */
+/** 저장용 값(normalizeSavedTabUi의 역). 사무실 보기 값은 기본값이 아닐 때만 넣는다(추가 기능을 쓰지 않으면 v1.0.5와 같은 파일). */
 export function toSavedTabUi(ui: TabUi, slots: Slot[], bannerDone: boolean, muted: boolean): Record<string, unknown> {
-  return { layout: ui.layout, activePane: ui.activePane, mainRatio: ui.mainRatio, slots, bannerDone, muted };
+  return {
+    layout: ui.layout, activePane: ui.activePane, mainRatio: ui.mainRatio, slots, bannerDone, muted,
+    ...(ui.view === 'office' ? { view: 'office' } : {}),
+    ...(ui.dockH !== undefined ? { dockH: ui.dockH } : {}),
+    ...(ui.dockCollapsed ? { dockCollapsed: true } : {}),
+  };
 }
 
 /**

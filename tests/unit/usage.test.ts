@@ -136,7 +136,7 @@ describe('statusline 스크립트(번들 실행, 가짜 stdin)', () => {
     expect(Object.keys(j).sort()).toEqual(['at', 'fiveHour', 'sevenDay', 'v']);
     expect(j.fiveHour).toEqual({ pct: 12, resetsAt: 1793000000000 });
     expect(j.at as number).toBeGreaterThanOrEqual(before);
-    for (const leak of ['1111', 'secret', 'cost', 'claude-x']) expect(raw).not.toContain(leak);
+    for (const leak of ['1111', 'secret', 'cost', 'claude-x']) expect(JSON.stringify({ ...j, at: 0 })).not.toContain(leak); // every field but the clock value `at` (a number, checked above)
   });
 
   it('rate_limits가 없거나 깨진 입력이면 파일을 만들지 않고 0으로 끝난다(기존 값 유지)', () => {

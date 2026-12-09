@@ -1,6 +1,7 @@
 // Claude Code hook 이벤트 → 칸별 승인 대기 상태·이름 힌트. 순수 로직(단위 테스트 대상).
 // 실측: --settings hooks가 리드·팀원 모두에 적용됨.
 
+import { TOOL_USE_ID_RE } from '../../shared/ids';
 import type { PaneHint } from './paneMapper';
 
 /** hookRecorder가 앱 폴더에 남기는 한 줄(본문·경로 없음). */
@@ -13,6 +14,8 @@ export interface HookRecord {
   teammateName?: string;
   notificationType?: string;
   toolName?: string;
+  /** 도구 호출 ID(≤64자, 내용 아님). */
+  toolUseId?: string;
 }
 
 /** 칸별 승인 대기 상태·마지막 차례 종료 시각. */
@@ -67,9 +70,13 @@ export function applyHookRecord(st: HookState, rec: HookRecord, leadPaneId: stri
 export function parseHookLine(line: string): HookRecord | null {
   try {
     const o = JSON.parse(line) as Record<string, unknown>;
-    if (typeof o.event !== 'string' || typeof o.t !== 'number') return null;
+    if (typeof o.event !== 'string' || typeof o.t !== 'number' || !Number.isFinite(o.t)) return null;
     const s = (k: string): string | undefined => (typeof o[k] === 'string' ? (o[k] as string) : undefined);
-    return { t: o.t, event: o.event, sid: s('sid'), pane: s('pane'), agentType: s('agentType'), teammateName: s('teammateName'), notificationType: s('notificationType'), toolName: s('toolName') };
+    const id = s('toolUseId');
+    return {
+      t: o.t, event: o.event, sid: s('sid'), pane: s('pane'), agentType: s('agentType'), teammateName: s('teammateName'), notificationType: s('notificationType'), toolName: s('toolName'),
+      ...(id && TOOL_USE_ID_RE.test(id) ? { toolUseId: id } : {}),
+    };
   } catch {
     return null;
   }

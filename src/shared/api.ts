@@ -1,5 +1,6 @@
 // main ↔ renderer 공용 타입(preload가 노출하는 window.ctd).
 
+import type { ActivityEvent } from './activity';
 import type { Lang } from './i18n';
 import type { UsageDto } from './usage';
 
@@ -308,6 +309,17 @@ export interface InitDto {
   uiState: UiStateDto;
   /** 사용량: usage.json의 마지막 값. 없으면 세 값 모두 null. */
   usage: UsageDto;
+  /** 불러온 추가 기능(없거나 --no-addons면 null). */
+  addon: AddonDto | null;
+}
+
+/** 검증을 통과한 추가 기능(rpaddon:// 주소는 main이 만든다). */
+export interface AddonDto {
+  id: string;
+  name: string;
+  version: string;
+  entryUrl: string;
+  styleUrl: string | null;
 }
 
 /** 세션 열기 결과. tab이 있으면 새로 연 탭, tabId만 있으면 이미 열린 탭으로 전환. */
@@ -416,6 +428,11 @@ export interface CtdApi {
   requestResync(tabId: string, pane: string): void;
   paneInfo(tabId: string, pane: string): Promise<Record<string, string | number | null> | null>;
   requestStop(tabId: string, pane: string, name: string): Promise<boolean>;
+  /** 사무실 보기: 탭 활동 피드 구독 켜기·끄기(추가 기능이 있을 때만 main이 받음). */
+  subscribeActivity(tabId: string, on: boolean): void;
+  onActivity(cb: (tabId: string, events: ActivityEvent[], replay: boolean) => void): Unsub;
+  /** 사무실 보기: 칸에 보이는 화면(일반 텍스트, 마지막 60줄). 실패·시간 초과면 null. */
+  capturePane(tabId: string, pane: string): Promise<string | null>;
   /** 끝난 리드를 같은 칸·폴더에서 다시 실행(resume=true면 -r). 리드가 끝난 상태가 아니면 false. */
   restartLead(tabId: string, resume: boolean): Promise<boolean>;
   reconnect(tabId: string): void;

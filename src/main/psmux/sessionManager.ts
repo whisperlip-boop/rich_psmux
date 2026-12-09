@@ -83,6 +83,8 @@ export interface SessionOptions {
   dataDir: string;
   /** hook 실행 명령 앞부분(예: "C:/node.exe" "C:/app/hookRecorder.js"). null이면 hook 미사용. */
   hookCommand: string | null;
+  /** 사무실 보기 추가 기능이 있을 때만: hook에 PostToolUseFailure·PreCompact를 더 등록한다(새로 실행하는 리드부터). */
+  activityHooks?: boolean;
   /** 사용량 statusLine 전체 명령(예: "C:/node.exe" "C:/app/statusLine.js" "C:/data/usage.json"). 없으면 statusLine 미지정. */
   statusLineCommand?: string | null;
   /** 기존 세션에 붙을 때 이름(없으면 새로 만듦). 이때 folder·leadCommand는 메타 값을 넘긴다. */
@@ -120,6 +122,9 @@ const MAX_PANE_OP_ATTEMPTS = 3;
 /** dead 칸 정리 실패 시 재시도 간격(매 2초 무한 반복 방지). */
 const DEAD_RETRY_MS = 30000;
 const HOOK_POLL_MS = 700;
+/** captureText 시간 제한·돌려줄 최대 줄 수. */
+const CAPTURE_TIMEOUT_MS = 2000;
+const CAPTURE_MAX_LINES = 60;
 /** hook 기록을 한 번에 이보다 많이 읽으면(복원 때 파일 전체 재생) 기록마다 남기지 않고 요약 한 줄만 로그에 남긴다. */
 const HOOK_LOG_PER_RECORD_MAX = 20;
 /** 칸이 생긴 뒤 이 시간 안에 죽으면 경고 로그(팀원 실행 실패가 앱 로그에 보이게, 정리 동작은 그대로). */
@@ -128,7 +133,8 @@ const QUICK_DEATH_MS = 15000;
 
 /**
  * psmux 세션 하나를 관리한다.
- * 이벤트: 'state'(TabState), 'output'(pane, Buffer), 'resync'(pane, string), 'size'(pane, cols, rows)
+ * 이벤트: 'state'(TabState), 'output'(pane, Buffer), 'resync'(pane, string), 'size'(pane, cols, rows),
+ * 'hooks'({ rec, pane }[]: 칸을 찾은 hook 기록, 듣는 곳이 있을 때만)
  */
 export class TabSession extends EventEmitter {
   readonly tabId: string;
@@ -187,6 +193,16 @@ export class TabSession extends EventEmitter {
   /** 이 탭이 새로 만든 세션인지(기존 세션 연결이면 false). */
   get isNewSession(): boolean {
     return !this.opts.attachName;
+  }
+
+  /** 작업 폴더. */
+  get folder(): string {
+    return this.opts.folder;
+  }
+
+  /** 지금 있는 칸 ID. */
+  paneIds(): string[] {
+    return [...this.panes.keys()];
   }
   private wakeReconnect: (() => void) | null = null;
   private readonly leadName: string;
@@ -480,13 +496,15 @@ export class TabSession extends EventEmitter {
   }
 
   private hookSettings(hookCommand: string): Record<string, unknown> {
-    const command = `${hookCommand} "${this.hookEventsFile.replace(/\\/g, '/')}"`;
+    // 추가 기능이 있을 때만 도구 호출 ID도 기록(없으면 명령·기록이 v1.0.5와 같음)
+    const command = `${hookCommand} "${this.hookEventsFile.replace(/\\/g, '/')}"${this.opts.activityHooks ? ' --tool-use-id' : ''}`;
     const h = [{ type: 'command', command, timeout: 10 }];
     const withMatcher = [{ matcher: '*', hooks: h }];
     const plain = [{ hooks: h }];
     const hooks = {
       SessionStart: plain, UserPromptSubmit: plain, Stop: plain, StopFailure: plain, TeammateIdle: plain, Notification: plain, SessionEnd: plain,
       PreToolUse: withMatcher, PostToolUse: withMatcher, PermissionRequest: withMatcher, PermissionDenied: withMatcher,
+      ...(this.opts.activityHooks ? { PostToolUseFailure: withMatcher, PreCompact: plain } : {}),
     };
     return hooks;
   }
@@ -978,6 +996,18 @@ export class TabSession extends EventEmitter {
     return this.runCommands(tokensToCommands(pane, toks));
   }
 
+  /**
+   * 칸에 보이는 화면을 일반 텍스트로(capture-pane -p -J, 색 없음). 사무실 보기의 선택지 확인용.
+   *
+   * Returns:
+   *   마지막 CAPTURE_MAX_LINES줄. 연결 안 됨·실패·시간 초과(2초)면 null.
+   */
+  async captureText(pane: string): Promise<string | null> {
+    if (!/^%\d+$/.test(pane) || !this.panes.has(pane)) return null;
+    const r = await this.cmd(`capture-pane -p -J -t ${pane}`, CAPTURE_TIMEOUT_MS);
+    return r.ok ? r.lines.slice(-CAPTURE_MAX_LINES).join('\n') : null;
+  }
+
   /** capture-pane -p -e 로 칸 화면을 다시 그릴 데이터를 만든다(연결 직후·끊김 뒤·요청 시). */
   async resync(pane: string): Promise<void> {
     if (!/^%\d+$/.test(pane)) return;
@@ -1132,9 +1162,12 @@ export class TabSession extends EventEmitter {
     const perRecordLog = recs.length <= HOOK_LOG_PER_RECORD_MAX;
     let touched = false;
     let leadStarted = false;
+    // 듣는 곳(사무실 보기 활동 피드)이 있을 때만 모은다
+    const applied: { rec: HookRecord; pane: string }[] | null = this.listenerCount('hooks') ? [] : null;
     for (const rec of recs) {
       const pane = applyHookRecord(this.hook, rec, this.leadPaneId, this.leadName);
       if (pane) touched = true;
+      if (pane && applied) applied.push({ rec, pane });
       if (rec.event === 'SessionStart' && pane !== null && pane === this.leadPaneId) leadStarted = true;
       if (perRecordLog) log('info', `[${this.session}] hook ${rec.event}${rec.notificationType ? `/${rec.notificationType}` : ''} pane=${pane ?? '?'} (env pane=${rec.pane ?? '-'})`);
     }
@@ -1147,6 +1180,7 @@ export class TabSession extends EventEmitter {
       this.relabel();
       this.emitState();
     }
+    if (applied?.length) this.emit('hooks', applied);
     if (!perRecordLog) log('info', `[${this.session}] hook ${recs.length} records replayed in ${Date.now() - t0} ms`);
   }
 

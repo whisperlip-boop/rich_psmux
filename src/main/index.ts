@@ -1,9 +1,9 @@
 // Electron main: 창 생성, IPC, 탭 세션 관리. 렌더러는 sandbox + contextIsolation, Node 접근은 preload API로만.
 
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, parse } from 'node:path';
+import { isAbsolute, join, parse, resolve } from 'node:path';
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import type {
   AccountDto, AgentsDto, AppearanceDto, ContentSearchResultDto, DetachedSessionDto, EditableSettings, HistoryDto, HistoryStopDto, LogoutResultDto, OpenLogsResultDto, OpenResult, PsmuxSessionDto, RunningDto, SaveSettingsResult, SettingsView,
@@ -14,6 +14,8 @@ import { pickClipImage } from '../shared/attach';
 import { getLang, isLang, langFromLocales, msg, resolveMsg, setLang, tr, type Lang, type Msg } from '../shared/i18n';
 import { SESSION_ID_RE } from '../shared/ids';
 import { CONTENT_QUERY_MAX, CONTENT_QUERY_MIN } from '../shared/search';
+import { ActivityFeed } from './activity/feed';
+import { ADDON_SCHEME, addonDto, loadAddon, serveAddon } from './addons';
 import { listMetaSessions, readSessionMeta, removeSessionFiles, UiStateStore, type SessionMeta } from './appData';
 import { listAgents } from './agentsScan';
 import { AuthCache, type AuthCheckResult } from './authCache';
@@ -164,6 +166,13 @@ const AUTO = {
   pickDir: devEnv.CTD_TEST_PICK_DIR,
 };
 
+// 추가 기능(최대 1개, ADR-0001). 스킴은 ready 전에만 등록할 수 있어 여기서 바로 찾고, 있을 때만 등록한다(없으면 v1.0.5와 같음).
+// --no-addons·RICH_PSMUX_NO_ADDONS=1: 안전 모드. RICH_PSMUX_ADDON_DIR: 개발용 폴더(설치본에서는 무시)
+const noAddons = process.argv.includes('--no-addons') || process.env.RICH_PSMUX_NO_ADDONS === '1';
+if (noAddons) log('info', 'addons disabled (--no-addons)');
+const addon = noAddons ? null : loadAddon(devEnv.RICH_PSMUX_ADDON_DIR ? resolve(devEnv.RICH_PSMUX_ADDON_DIR) : join(dataDir, 'addons'), app.getVersion());
+if (addon) protocol.registerSchemesAsPrivileged([{ scheme: ADDON_SCHEME, privileges: { standard: true, secure: true } }]);
+
 /** 붙여넣기 이미지 바이트 상한(메모리·디스크 보호). */
 const MAX_CLIP_BYTES = 64 * 1024 * 1024;
 
@@ -217,6 +226,14 @@ function refreshKeepAwake(): void {
   keepAwake.update(settings.get().keepAwake, working);
 }
 
+/** 탭별 활동 피드(추가 기능이 있을 때만). 닫힌 탭의 피드는 스스로 멈춘다(alive). */
+const feeds = new WeakMap<TabSession, ActivityFeed>();
+
+/** 받는 렌더러가 없어졌을 때 모든 탭의 대화 기록 읽기를 멈춘다(구독은 렌더러만 끄므로). */
+function stopActivity(): void {
+  for (const t of tabs.values()) feeds.get(t)?.subscribe(false);
+}
+
 function wireTab(t: TabSession): void {
   t.on('state', (s: TabState) => {
     refreshKeepAwake();
@@ -231,6 +248,18 @@ function wireTab(t: TabSession): void {
   t.on('output', (pane: string, data: Buffer) => { if (shown()) send('pane:output', t.tabId, pane, new Uint8Array(data)); });
   t.on('resync', (pane: string, data: string) => { if (shown()) send('pane:resync', t.tabId, pane, data); });
   t.on('size', (pane: string, cols: number, rows: number) => { if (shown()) send('pane:size', t.tabId, pane, cols, rows); });
+  // 사무실 보기 활동 피드: 추가 기능이 있을 때만(없으면 hook 기록을 모으지도, 대화 기록을 읽지도 않음)
+  // 받아들인 한계(리드 결정): 추가 기능과 함께 실행한 리드는 추가 기능을 지워도 다시 시작할 때까지 추가 hook을 유지한다.
+  // main은 렌더러 등록 전에 추가 기능을 불러오므로, 스크립트가 등록에 실패해도 hook 기록은 메모리에 모인다(대화 기록은 구독이 없어 읽지 않음)
+  if (addon) {
+    const feed = new ActivityFeed({
+      session: t.session, folder: t.folder, livePanes: () => t.paneIds(),
+      send: (events, replay) => send('tab:activity', t.tabId, events, replay),
+      alive: () => tabs.get(t.tabId) === t,
+    });
+    feeds.set(t, feed);
+    t.on('hooks', (items: Parameters<ActivityFeed['onHooks']>[0]) => feed.onHooks(items));
+  }
 }
 
 /** 탭 세션을 등록·시작한다. 실패하면 정리 후 오류 결과. */
@@ -284,7 +313,7 @@ async function newSession(folder: string, resumeSessionId?: string, plain = fals
   const { hook, statusLine } = AUTO.leadCommand ? { hook: null, statusLine: null } : await leadScriptCommands(true);
   let t: TabSession;
   try {
-    t = new TabSession({ psmux, folder, leadCommand, dataDir, hookCommand: hook, statusLineCommand: statusLine, resumeSessionId, shell: s.pwshPath || null });
+    t = new TabSession({ psmux, folder, leadCommand, dataDir, hookCommand: hook, activityHooks: !!addon, statusLineCommand: statusLine, resumeSessionId, shell: s.pwshPath || null });
   } catch (e) {
     return { ok: false, error: errMsg(e) };
   }
@@ -349,7 +378,7 @@ async function attachSessionOnce(name: string, restore?: RestorePaths): Promise<
   const purpose = meta.purpose ?? 'conversation';
   const hook = purpose === 'login' ? null : restore ? restore.hook : (await leadScriptCommands(false)).hook;
   // shell: 붙는 세션에는 적용하지 않고 리드 종료 판정(다시 시작 칩)에만 쓴다
-  const t = new TabSession({ psmux, folder: meta.folder, leadCommand: meta.leadCommand, dataDir, hookCommand: hook, attachName: name, purpose, listed: !!restore, shell: settings.get().pwshPath || null });
+  const t = new TabSession({ psmux, folder: meta.folder, leadCommand: meta.leadCommand, dataDir, hookCommand: hook, activityHooks: !!addon, attachName: name, purpose, listed: !!restore, shell: settings.get().pwshPath || null });
   log('info', `[${name}] attaching (lead ${meta.leadPaneId ?? '?'}, resume ${meta.resumeSessionId?.slice(0, 8) ?? '-'})`);
   const r = await startTab(t, `attach ${name}`);
   if (r.ok && purpose === 'login') watchLogin(t);
@@ -1442,6 +1471,7 @@ function registerIpc(): void {
     const init = {
       fontSize: s.fontSize, fontFamily: s.fontFamily, theme: s.theme, showInputBar: s.showInputBar, account: await loadAccount(), recentFolders: s.recentFolders, homeDir: app.getPath('home'),
       tabs: shownTabs().map((t) => t.state()), history, running: runningDto(), detached, uiState: uiStore.get(), usage: usage.get(),
+      addon: addon ? addonDto(addon) : null,
     };
     if (!startupUsage) log('info', `startup: init answered (${init.tabs.length} tab(s) already shown) +${sinceReady()} ms since app ready`);
     // 기동 시 1회: 렌더러가 init 응답(현재 값)을 받은 뒤 결과가 usage:update로 간다(CLI 확인·네트워크를 기다리므로 응답보다 늦음)
@@ -1713,6 +1743,16 @@ function registerIpc(): void {
     if (t && isPane(pane)) void t.resync(pane);
   });
   ipcMain.on('tab:reconnect', (_e: IpcMainEvent, tabId: unknown) => tabOf(tabId)?.reconnectNow());
+  if (addon) {
+    ipcMain.on('activity:subscribe', (_e: IpcMainEvent, tabId: unknown, on: unknown) => {
+      const t = tabOf(tabId);
+      if (t && typeof on === 'boolean') feeds.get(t)?.subscribe(on);
+    });
+    ipcMain.handle('pane:capture', async (_e, tabId: unknown, pane: unknown) => {
+      const t = tabOf(tabId);
+      return t && isPane(pane) ? t.captureText(pane) : null;
+    });
+  }
   ipcMain.handle('pane:info', (_e, tabId: unknown, pane: unknown) => {
     const t = tabOf(tabId);
     return t && isPane(pane) ? t.paneInfo(pane) : null;
@@ -1767,8 +1807,10 @@ function createWindow(): void {
     // 최소 내용 폭 1028 = 사이드바 240 + 그리드 padding 24 + 경계선 12 + (카드 360 + 세로 스크롤바 16)×2: 레이아웃 4(50%)에서
     // 팀원 열에 스크롤바가 생겨도 팀원 카드 ≥ 360(실측: 1021 → 357, 1028 → 361)
     // 크기·최소 크기는 창 테두리를 뺀 내용 영역 기준(useContentSize). 테두리 포함 기준이면 위 계산보다 좁아짐
-    // 최소 높이 672 = 기존 앱 영역 640 + 앱이 그리는 제목줄 32(제목줄이 내용 영역 안으로 들어옴)
-    width: 1600, height: 1000, minWidth: 1028, minHeight: 640 + TITLE_BAR_H, useContentSize: true,
+    // 최소 높이 676 = 앱 영역 644 + 앱이 그리는 제목줄 32(제목줄이 내용 영역 안으로 들어옴). 644: 사무실 보기 무대 ≥ 400(pixel minSceneHeight)
+    // dpr 1·글꼴 13·입력 막대 켬: 사무실 영역 = 644 − 탭 바 36 = 608, 하단 영역 최소 = 머리줄·카드 테두리·여백·입력 막대 115 + 터미널 5줄×18 = 205
+    // → 무대 403(640이면 399). +4는 다른 배율·글꼴의 소수점 줄 높이 여유
+    width: 1600, height: 1000, minWidth: 1028, minHeight: 644 + TITLE_BAR_H, useContentSize: true,
     title: 'Rich psmux',
     // 제목줄은 렌더러가 그린다(왼쪽 logo1 + 제목). 최소화·최대화·닫기는 Windows 기본 오버레이(Windows 전용 기능)
     titleBarStyle: 'hidden',
@@ -1786,7 +1828,10 @@ function createWindow(): void {
   nativeTheme.on('updated', () => applyWindowTheme());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.on('render-process-gone', (_e, d) => log('error', `renderer gone: ${d.reason}`));
+  win.webContents.on('render-process-gone', (_e, d) => {
+    log('error', `renderer gone: ${d.reason}`);
+    stopActivity();
+  });
   // 렌더러가 멈췄는지(창 "응답 없음"이 main인지 렌더러인지 구분용)
   win.on('unresponsive', () => log('warn', 'window unresponsive (renderer not responding)'));
   win.on('responsive', () => log('info', 'window responsive again'));
@@ -1817,7 +1862,10 @@ function createWindow(): void {
   setInterval(() => void refreshDetached(), DETACHED_POLL_MS);
   // 알림 때 켠 작업 표시줄 깜박임은 창이 활성이 되면 끈다
   win.on('focus', () => win?.flashFrame(false));
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    win = null;
+    stopActivity();
+  });
   if (AUTO.folder) win.webContents.once('did-finish-load', () => void runAuto());
 }
 
@@ -1889,8 +1937,9 @@ if (!app.requestSingleInstanceLock()) {
     // 시스템 로케일은 ready 뒤에만 정확하다. IPC·창보다 먼저 정해 첫 메시지부터 이 언어로 만든다
     setLang(effectiveLang());
     log('info', `ui language: ${getLang()}${settings.get().language ? '' : ' (system)'}`);
-    // Windows 알림이 설치본 바로 가기와 같은 앱으로 보이게. 이 값은 package.json build.appId와 반드시 같아야 한다
-    app.setAppUserModelId('dev.local.rich-psmux');
+    // Windows 알림이 설치본 바로 가기와 같은 앱으로 보이게. 설치본 값은 package.json build.appId와 반드시 같아야 한다
+    // 개발·테스트 실행(설치본 아님)은 다른 ID: 같은 ID면 알림 클릭이 앱 경로 없는 electron.exe 활성화기로 가서 빈 Electron 창이 뜬다
+    app.setAppUserModelId(app.isPackaged ? 'dev.local.rich-psmux' : 'dev.local.rich-psmux.dev');
     // Claude Code 2.1.329+ 팀원 칸 명령의 exec용 shim(세션을 열기 전에 준비, 앱 세션 PATH 맨 앞에 둔다)
     try {
       ensureExecShim(dataDir);
@@ -1898,6 +1947,7 @@ if (!app.requestSingleInstanceLock()) {
       log('warn', `exec shim write failed: ${errMsg(e)}`);
     }
     void checkShimPolicy().catch((e) => log('warn', `exec shim policy check failed: ${errMsg(e)}`));
+    if (addon) protocol.handle(ADDON_SCHEME, (req) => serveAddon(addon, req.url));
     registerIpc();
     cleanupClips(dataDir);
     createWindow();

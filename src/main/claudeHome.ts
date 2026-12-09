@@ -223,30 +223,11 @@ const TEAM_NAME_RE = /^[A-Za-z0-9_-]+$/;
  *   Error: 기록 파일을 읽다 실패했을 때.
  */
 export async function scanTranscriptTeam(sessionId: string, prev: TranscriptTeam | null): Promise<TranscriptTeam | null> {
-  if (!SESSION_ID_RE.test(sessionId)) return null;
-  const file = `${sessionId}.jsonl`;
-  let dir = prev?.dir ?? null;
-  let st = dir ? await statProjectFile(dir, file) : null;
-  if (!st) {
-    dir = null;
-    let dirs: string[];
-    try {
-      dirs = await readdir(resolveProjects());
-    } catch {
-      return null;
-    }
-    for (const d of dirs) {
-      if (d.startsWith('.')) continue;
-      st = await statProjectFile(d, file);
-      if (st) {
-        dir = d;
-        break;
-      }
-    }
-  }
-  if (!dir || !st) return null;
+  const found = await locateTranscript(sessionId, prev?.dir ?? null);
+  if (!found) return null;
+  const { dir, file, size } = found;
   // 파일이 줄었으면(다시 쓰임) 처음부터 다시 읽는다
-  const base = prev && prev.dir === dir && prev.end <= st.size ? prev : null;
+  const base = prev && prev.dir === dir && prev.end <= size ? prev : null;
   const start = base?.end ?? 0;
   let name = base?.name ?? null;
   // shortcut: 256KB를 넘어 잘린 줄은 건너뛴다(팀원 생성 결과 줄은 작다). 놓치는 사례가 보이면 잘린 줄에서 toolUseResult만 찾는다
@@ -261,8 +242,37 @@ export async function scanTranscriptTeam(sessionId: string, prev: TranscriptTeam
     }
     return true;
   });
-  await readProjectRange(dir, file, start, st.size, (b) => sp.push(b));
+  await readProjectRange(dir, file, start, size, (b) => sp.push(b));
   return { dir, end: sp.lastEnd >= 0 ? sp.lastEnd : start, name };
+}
+
+/**
+ * 대화 기록 파일(projects/<폴더>/<sessionId>.jsonl)을 찾는다. preferDir를 먼저 보고, 없으면 projects 아래 폴더를 훑는다.
+ *
+ * Args:
+ *   sessionId: 대화 ID(SESSION_ID_RE 형식만).
+ *   preferDir: 먼저 볼 프로젝트 폴더 이름(지난 결과·작업 폴더). 없으면 null.
+ *
+ * Returns:
+ *   폴더·파일 이름·크기. 형식이 틀리거나 없으면 null.
+ */
+export async function locateTranscript(sessionId: string, preferDir: string | null): Promise<{ dir: string; file: string; size: number } | null> {
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  const file = `${sessionId}.jsonl`;
+  const st = preferDir ? await statProjectFile(preferDir, file) : null;
+  if (preferDir && st) return { dir: preferDir, file, size: st.size };
+  let dirs: string[];
+  try {
+    dirs = await readdir(resolveProjects());
+  } catch {
+    return null;
+  }
+  for (const d of dirs) {
+    if (d.startsWith('.')) continue;
+    const s = await statProjectFile(d, file);
+    if (s) return { dir: d, file, size: s.size };
+  }
+  return null;
 }
 
 /** teams/<teamName>/config.json 을 읽어 정제한다. 없으면 null. */

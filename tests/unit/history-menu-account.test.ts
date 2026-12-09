@@ -549,12 +549,12 @@ describe('세션 한도 초기화 문구·필터 메뉴 위치', () => {
     // 사이드바 240px, 버튼 영역 오른쪽 228·위 88, 메뉴 216 → 예전 자리(왼쪽 12, 위 88+34)
     expect(menuPosition({ top: 88, right: 228 }, 216, 170, 1280, 800)).toEqual({ left: 12, top: 122 });
     // 내용이 넓은 언어(320px): 왼쪽이 모자라 화면 여백 8에 붙고 사이드바 밖으로 넘친다
-    expect(menuPosition({ top: 88, right: 228 }, 320, 170, 1028, 672)).toEqual({ left: 8, top: 122 });
+    expect(menuPosition({ top: 88, right: 228 }, 320, 170, 1028, 676)).toEqual({ left: 8, top: 122 });
     // 사이드바가 넓어도(480px) 버튼 오른쪽 끝 기준
-    expect(menuPosition({ top: 88, right: 468 }, 360, 170, 1028, 672)).toEqual({ left: 108, top: 122 });
+    expect(menuPosition({ top: 88, right: 468 }, 360, 170, 1028, 676)).toEqual({ left: 108, top: 122 });
     // 창이 좁으면 오른쪽 끝 안으로, 아래가 모자라면 위로
-    expect(menuPosition({ top: 88, right: 228 }, 360, 170, 300, 672).left).toBe(8);
-    expect(menuPosition({ top: 600, right: 228 }, 216, 170, 1028, 672).top).toBe(494);
+    expect(menuPosition({ top: 88, right: 228 }, 360, 170, 300, 676).left).toBe(8);
+    expect(menuPosition({ top: 600, right: 228 }, 216, 170, 1028, 676).top).toBe(498);
   });
 });
 

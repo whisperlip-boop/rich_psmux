@@ -1,18 +1,21 @@
 // 앱 루트: [사이드바 240] | [탭 바 36 / 카드 그리드]. 탭별 상태(레이아웃·비율·활성 카드·카드 자리)를 따로 기억하고
 // 세션 이름 키로 앱 데이터에 저장해 재시작 후에도 복원한다.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
+import type { AddonDef, AddonLabels } from '../shared/addonApi';
 import type { AccountDto, DetachedSessionDto, HistoryDto, HistoryItemDto, OpenResult, RunningDto, TabStateDto, UpdateItemId, UpdateStateDto, UsageDto } from '../shared/api';
 import { leadAgentName } from '../shared/agents';
 import { getLang, stripEndPunct, type Lang, type MsgKey } from '../shared/i18n';
 import { clampSidebarWidth, SIDEBAR_DEFAULT_W } from '../shared/sidebar';
 import { addDirCommand, DragHoverTracker, INSERT_EVENT, mentionsFor, type InsertDetail } from '../shared/attach';
+import { createAddonRuntime, LABELS_EN, loadAddonScript, resolveLabels, type AddonRuntime } from './addonHost';
 import { AboutDialog } from './components/AboutDialog';
 import { AccountArea } from './components/AccountArea';
 import { AgentsDialog } from './components/AgentsDialog';
 import { CardGrid } from './components/CardGrid';
 import { LanguageDialog } from './components/LanguageDialog';
+import { OfficeView } from './components/OfficeView';
 import { EndSessionDialog, LogoutDialog, RenameDialog, stopSessionMessage, TrashDialog, trashMessage } from './components/MenuDialogs';
 import { SessionsDialog } from './components/SessionsDialog';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -25,7 +28,7 @@ import { useDialogKeys } from './dialog';
 import { DEFAULT_FILTER, displayTitle, isFreshTab, originalTitle, parseFilter, stopTarget, tabConversationId, type HistoryFilter, type StopTarget } from './history';
 import { applyLang, t, tx } from './i18n';
 import { safeIpc } from './ipc';
-import { DEFAULT_TAB_UI, folderName, layoutFromCode, tabTitles, type LayoutId, type TabUi } from './layout';
+import { DEFAULT_TAB_UI, folderName, layoutFromCode, officeShown, tabTitles, type LayoutId, type TabUi } from './layout';
 import { errorNotice, type ErrorNotice } from './notice';
 import { updateSlots, type Slot } from './slots';
 import { addDirLeadPane, agentEvents, clipName, ctrlWAllowed, insertByCreatedAt, markUnread, nextActiveAfterClose, normalizeSavedTabUi, settleDone, tabAcceptsInput, TabTimers, toSavedTabUi, type AgentEvent } from './tabs';
@@ -120,6 +123,10 @@ export function App() {
   const [updBannerDone, setUpdBannerDone] = useState(false);
   /** Update 탭 ×: 카드 [닫기]와 같은 처리(실행 중이면 중단 확인)를 카드에 요청하는 횟수. */
   const [updCloseReq, setUpdCloseReq] = useState(0);
+  /** 추가 기능(등록 값 + 창구). 오류가 나면 null(이번 실행 동안 토글 없이 카드만, 저장된 보기는 그대로). */
+  const [addon, setAddon] = useState<{ def: AddonDef; rt: AddonRuntime } | null>(null);
+  /** 등록한 추가 기능이 꺼졌는지(오류 줄 안내는 실행마다 한 번). */
+  const addonFailed = useRef(false);
   const panesSeen = useRef<Record<string, Set<string>>>({});
   // 탭별 카드 자리(생성 순서 고정·동명 팀원 자리 재사용). 탭 상태와 같은 렌더에서 함께 반영됨
   const slots = useRef<Record<string, Slot[]>>({});
@@ -139,8 +146,11 @@ export function App() {
   /** 탭별 차례 끝 대기 타이머(settleDone: DONE_SETTLE_MS마다 doneDecision으로 다시 판단). */
   const doneTimers = useRef(new TabTimers());
   // 키 처리기에서 최신 값을 쓰기 위한 참조
-  const live = useRef({ order, active, ui, busy, tabs, showInputBar, muted });
-  live.current = { order, active, ui, busy, tabs, showInputBar, muted };
+  // 토글 툴팁·하단 영역 문구는 추가 기능이 현재 언어로 준다(본체는 i18n 키를 늘리지 않음, 틀린 항목은 고정 영어)
+  const addonLabels: AddonLabels | null = useMemo(() => (addon ? resolveLabels(addon.def, lang) : null), [addon, lang]);
+  const addonReady = !!addon;
+  const live = useRef({ order, active, ui, busy, tabs, showInputBar, muted, addon, addonReady, addonLabels });
+  live.current = { order, active, ui, busy, tabs, showInputBar, muted, addon, addonReady, addonLabels };
 
   /** 탭 바와 같은 표시 이름(같은 폴더면 "이름 (2)", 로그인 탭은 고정 이름). */
   const tabName = (s: TabStateDto): string => {
@@ -520,6 +530,23 @@ export function App() {
       setRunning(init.running);
       setDetached(init.detached);
       init.tabs.forEach(applyTab);
+      // 추가 기능: 등록되면 PIXEL 토글이 생긴다. 실패·시간 초과면 아무것도 바뀌지 않는다(카드만)
+      if (init.addon) {
+        void loadAddonScript(init.addon).then((def) => {
+          if (!def) return;
+          setAddon({ def, rt: createAddonRuntime({
+            selectPane: (tabId, pane) => {
+              if (live.current.tabs[tabId]?.panes.some((p) => p.paneId === pane)) setUi((x) => ({ ...x, [tabId]: { ...(x[tabId] ?? DEFAULT_TAB_UI), activePane: pane } }));
+            },
+            selectTab: (tabId) => {
+              if (!live.current.tabs[tabId]) return;
+              autoActive.current = false;
+              setActive(tabId);
+            },
+            activeTab: () => live.current.active,
+          }, init.addon?.styleUrl ?? null) });
+        });
+      }
       // 복원이 끝나기 전에는 빈 화면 안내(세션 시작 버튼)를 띄우지 않는다. 복원이 끝나면 활성 탭 자동 선택도 끝낸다
       void safeIpc(() => window.ctd.restored(), undefined).then(() => {
         autoActive.current = false;
@@ -633,12 +660,12 @@ export function App() {
 
   /**
    * 업데이트 시작됨: 앱 정보를 닫고 @update 카드를 연다. psmux·PowerShell 7 실행은 세션을 모두 닫았으므로 항상 Update 탭(§9.2-4,
-   * tab:closed 반영 순서에 기대지 않음). Claude Code만이면 활성 세션 탭 그리드 맨 뒤, 탭이 없으면 Update 탭(D8).
+   * tab:closed 반영 순서에 기대지 않음). Claude Code만이면 활성 세션 탭 그리드 맨 뒤, 탭이 없거나 사무실 보기면 Update 탭(D8).
    */
   const openUpdateCard = (needsClose: boolean): void => {
     setDialog(null);
-    const a = live.current.active;
-    const host = !needsClose && a && live.current.tabs[a] ? a : UPDATE_TAB;
+    const { active: a, tabs: tb, ui: u, addonReady: ready } = live.current;
+    const host = !needsClose && a && tb[a] && !officeShown(ready, u[a], tb[a]) ? a : UPDATE_TAB;
     setUpdHost(host);
     setActive(host);
   };
@@ -646,6 +673,33 @@ export function App() {
     setUpdHost(null);
     resetUpdateTerminal();
     if (live.current.active === UPDATE_TAB) setActive(live.current.order[0] ?? null);
+  };
+
+  // @update 카드는 카드 그리드에만 붙는다: 카드가 있는 탭이 사무실 보기가 되면(토글·추가 기능 등록) Update 탭으로 옮긴다
+  useEffect(() => {
+    if (updHost && updHost !== UPDATE_TAB && officeShown(addonReady, ui[updHost], tabs[updHost])) setUpdHost(UPDATE_TAB);
+  }, [updHost, ui, tabs, addonReady]);
+
+  /**
+   * 등록한 추가 기능의 오류(mountOffice·update·setPortraitHost가 던짐): 이번 실행 동안 토글을 숨기고 모든 탭을 카드로, 오류 줄에 한 번 알린다.
+   * 사무실 탭이 여러 개면 같은 렌더에서 여러 번 불릴 수 있어 처음 한 번만 처리한다.
+   */
+  const failAddon = (e: unknown): void => {
+    console.error(`addon failed, cards only until restart: ${e instanceof Error ? e.message : String(e)}`);
+    if (addonFailed.current) return;
+    addonFailed.current = true;
+    setError((live.current.addonLabels ?? LABELS_EN).failed);
+    live.current.addon?.rt.dispose();
+    setAddon(null);
+  };
+  useEffect(() => { addon?.rt.setUsage(usage); }, [addon, usage]);
+
+  /** PIXEL 토글: 탭의 보기를 카드 ↔ 사무실로(탭별 저장). */
+  const togglePixel = (tabId: string): void => {
+    setUi((x) => {
+      const u = x[tabId] ?? DEFAULT_TAB_UI;
+      return { ...x, [tabId]: { ...u, view: u.view === 'office' ? 'cards' : 'office' } };
+    });
   };
 
   // 활성 탭만 터미널에 그린다(비활성 탭은 버퍼만)
@@ -717,7 +771,8 @@ export function App() {
       const lay = e.ctrlKey && e.shiftKey && !e.altKey ? layoutFromCode(e.code) : null;
       if (lay !== null) {
         e.preventDefault();
-        if (a) setLayout(a, lay);
+        // 사무실 보기에서는 1~5가 없으므로 무시(저장된 레이아웃은 그대로)
+        if (a && !officeShown(live.current.addonReady, live.current.ui[a], live.current.tabs[a])) setLayout(a, lay);
         return;
       }
       if (e.key === 'F6' && isAppShortcut(e)) {
@@ -754,11 +809,12 @@ export function App() {
         const pane = a ? u[a]?.activePane : null;
         const card = (pane && page?.querySelector<HTMLElement>(`.card[data-pane="${CSS.escape(pane)}"]`)) || page?.querySelector<HTMLElement>('.card:not(.card--update)');
         // 카드 안 첫 textarea는 xterm 내부 입력용. 입력 막대를 숨기면 그 터미널 입력으로 간다(@update 터미널은 입력을 받지 않아 제외)
-        return card?.querySelector<HTMLElement>('.composer textarea') ?? card?.querySelector<HTMLElement>('.card__term textarea') ?? null;
+        // 사무실 보기에서 하단 영역을 접으면 카드가 없으므로 펼치기 버튼으로 간다
+        return card?.querySelector<HTMLElement>('.composer textarea') ?? card?.querySelector<HTMLElement>('.card__term textarea') ?? page?.querySelector<HTMLElement>('.office__collapse') ?? null;
       },
     ];
     const cur = document.activeElement as HTMLElement | null;
-    const zone = cur?.closest('.sidebar') ? 0 : cur?.closest('.tabbar') ? 1 : cur?.closest('.card') ? 2 : -1;
+    const zone = cur?.closest('.sidebar') ? 0 : cur?.closest('.tabbar') ? 1 : cur?.closest('.card, .office') ? 2 : -1;
     const next = zone < 0 ? 0 : (zone + (back ? targets.length - 1 : 1)) % targets.length;
     targets[next]()?.focus();
   };
@@ -776,6 +832,10 @@ export function App() {
     return it ? displayTitle(it, now) : null;
   };
   const endTab = confirmEnd ? tabs[confirmEnd] : undefined;
+  const curOffice = !!cur && officeShown(addonReady, ui[cur.tabId], cur);
+  // 활동 피드는 보이는 사무실 탭 하나만(대화 기록 읽기도 그 탭만)
+  const officeTab = curOffice && cur ? cur.tabId : null;
+  useEffect(() => { addon?.rt.setOfficeTab(officeTab); }, [addon, officeTab]);
   const updCard = updHost ? <UpdateCard run={upd?.run ?? null} onClose={closeUpdateCard} closeRequest={updCloseReq} /> : null;
   const updTabState = cardState(upd?.run ?? null);
   const updBanner = !updBannerDone && (upd?.startupAvailable ?? 0) > 0;
@@ -818,7 +878,9 @@ export function App() {
             unread={unread} muted={muted} onToggleMute={(id) => setMuted((m) => ({ ...m, [id]: !m[id] }))}
             layout={cur ? (ui[cur.tabId] ?? DEFAULT_TAB_UI).layout : null} onLayout={(l) => { if (cur) setLayout(cur.tabId, l); }}
             extraTab={updHost === UPDATE_TAB ? { id: UPDATE_TAB, label: t('update.tabName'), kind: updTabState === 'running' ? 'working' : updTabState === 'failed' ? 'disconnected' : 'idle' } : null}
-            onCloseExtra={() => { setActive(UPDATE_TAB); setUpdCloseReq((n) => n + 1); }} />
+            onCloseExtra={() => { setActive(UPDATE_TAB); setUpdCloseReq((n) => n + 1); }}
+            pixel={addon && addonLabels && cur && cur.purpose !== 'login' ? { on: curOffice, title: curOffice ? addonLabels.cards : addonLabels.office } : null}
+            onPixel={() => { if (cur) togglePixel(cur.tabId); }} />
           {notice && (
             <div class="error-banner" role="alert">
               <span>{notice.message}</span>
@@ -837,17 +899,24 @@ export function App() {
               <button class="icon-btn icon-btn--24" title={t('update.bannerDismiss')} aria-label={t('update.bannerDismiss')} onClick={() => setUpdBannerDone(true)}>×</button>
             </div>
           )}
-          {tabList.map((t) => (
-            <div key={t.tabId} class="tab-page" data-tab={t.tabId} role="tabpanel" style={t.tabId === cur?.tabId ? undefined : { display: 'none' }}>
-              <CardGrid tab={t} slots={slots.current[t.tabId]} ui={ui[t.tabId] ?? DEFAULT_TAB_UI} onUi={(u) => setUi((x) => ({ ...x, [t.tabId]: u }))}
-                onInfo={(p) => void showInfo(t.tabId, p)}
-                banner={cardBanner(t, !!bannerDone[t.tabId])}
-                onDismissBanner={() => setBannerDone((b) => ({ ...b, [t.tabId]: true }))}
-                dropPane={drop && drop.tabId === t.tabId ? drop.pane : null} onError={setError} showInputBar={showInputBar}
-                onAddDir={addDirLeadPane(t) ? () => void addDir(t.tabId) : null}
-                extra={updHost === t.tabId ? updCard : null} />
-            </div>
-          ))}
+          {tabList.map((t) => {
+            const common = {
+              tab: t, ui: ui[t.tabId] ?? DEFAULT_TAB_UI, onUi: (u: TabUi) => setUi((x) => ({ ...x, [t.tabId]: u })),
+              onInfo: (p: string) => void showInfo(t.tabId, p),
+              banner: cardBanner(t, !!bannerDone[t.tabId]),
+              onDismissBanner: () => setBannerDone((b) => ({ ...b, [t.tabId]: true })),
+              dropPane: drop && drop.tabId === t.tabId ? drop.pane : null, onError: setError, showInputBar,
+              onAddDir: addDirLeadPane(t) ? () => void addDir(t.tabId) : null,
+            };
+            return (
+              <div key={t.tabId} class="tab-page" data-tab={t.tabId} role="tabpanel" style={t.tabId === cur?.tabId ? undefined : { display: 'none' }}>
+                {/* 사무실 보기는 카드 그리드를 숨기지 않고 내린다(카드가 다시 붙어야 각 칸 터미널이 돌아옴, architecture §4.6) */}
+                {addon && addonLabels && officeShown(addonReady, common.ui, t)
+                  ? <OfficeView {...common} def={addon.def} host={addon.rt.host} labels={addonLabels} visible={t.tabId === cur?.tabId} onFail={failAddon} />
+                  : <CardGrid {...common} slots={slots.current[t.tabId]} extra={updHost === t.tabId ? updCard : null} />}
+              </div>
+            );
+          })}
           {updHost === UPDATE_TAB && (
             <div class="tab-page" data-tab={UPDATE_TAB} role="tabpanel" style={active === UPDATE_TAB ? undefined : { display: 'none' }}>
               <div class="grid-wrap"><div class="grid lay-1 no-main">{updCard}</div></div>
