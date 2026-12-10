@@ -231,6 +231,8 @@ export interface HistoryStopDto {
   ok: boolean;
   /** 거부·실패 안내(현재 UI 언어 한 줄). */
   error?: string;
+  /** 기록된 psmux 세션은 없고 Claude Code 프로세스(이 pid)는 확인됨: 확인 후 terminateHistory(id, true)로 강제 종료할 수 있다. */
+  forcePid?: number;
 }
 
 /** 에이전트 정의 하나. */
@@ -487,8 +489,12 @@ export interface CtdApi {
   trashGroupPreview(sessionIds: string[]): Promise<TrashPreviewDto>;
   /** 폴더 그룹의 대화들을 휴지통으로 이동(각각 이동 직전 다시 확인, 막힌 대화는 건너뜀). */
   trashGroup(sessionIds: string[]): Promise<TrashResultDto>;
-  /** 세션 끊기: 탭 없는 실행 중 대화를 끝낸다(앱 세션 = 팀 종료 요청 후 kill-session, 외부 psmux = kill-session, psmux 밖 = 프로세스 종료). 대상은 main이 찾고 실행 직전에 다시 확인한다. */
-  terminateHistory(sessionId: string): Promise<HistoryStopDto>;
+  /**
+   * 세션 끊기: 탭 없는 실행 중 대화를 끝낸다(앱 세션 = 팀 종료 요청 후 kill-session, 외부 psmux = kill-session, psmux 밖 = 프로세스 종료). 대상은 main이 찾고 실행 직전에 다시 확인한다.
+   * 기록된 외부 psmux 세션이 목록에 없고 Claude Code 프로세스가 확인되면 ok=false + forcePid(session-gone)를 돌려준다. 사용자가 그 pid로
+   * 확인하면 force=true로 다시 보내고, main은 모든 확인을 다시 한 뒤 지금 대상 pid가 제안한 pid와 같을 때만 프로세스를 끝낸다(다르면 새 pid로 다시 제안).
+   */
+  terminateHistory(sessionId: string, force?: boolean): Promise<HistoryStopDto>;
   /** 탭 없는 앱 세션에 다시 연결(새 탭). */
   attachDetached(session: string): Promise<OpenResult>;
   /** 탭 없는 앱 세션 끊기: 대화 기록이 없으므로 종료 요청 없이 kill-session. */

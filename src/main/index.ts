@@ -1,6 +1,7 @@
 // Electron main: 창 생성, IPC, 탭 세션 관리. 렌더러는 sandbox + contextIsolation, Node 접근은 preload API로만.
 
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
@@ -30,13 +31,13 @@ import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
 import { KeepAwake } from './keepAwake';
 import { toHistoryDtos } from './history/list';
-import { isDefinitiveRefusal, judgeKill, judgeOwner, killProcessTree, queryProcess } from './history/procKill';
+import { checkKillable, isDefinitiveRefusal, judgeOwner, killProcessTree, queryProcess, resolveAbsentSession, type KillCheckDeps } from './history/procKill';
 import {
-  buildRunning, filterExcluded, findRunning, isKillablePid, sessionFileOwns, isSafeSessionName, pidAlive, planStop, stopFailMessage, type RunningConversation, type StopFailCode, type StopPlan,
+  buildRunning, dropPreBoot, filterExcluded, findRunning, lowerBootFloor, takeForceOffer, isKillablePid, sessionFileOwns, isSafeSessionName, pidAlive, planStop, stopFailMessage, type RunningConversation, type StopFailCode, type StopPlan,
 } from './history/running';
 import { webUrl } from './externalUrl';
 import { errMsg, initLogger, log } from './logger';
-import { hasSession, listSessionNames, psmuxCli } from './psmux/cli';
+import { hasSession, psmuxCli } from './psmux/cli';
 import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, resolveNode, resolvePsmux, resolveWinget, unreachableMsg, unreachableReason } from './psmux/env';
 import { ensureExecShim, isWindowsPowerShell, policyBlocksShim, readExecutionPolicy } from './psmux/execShim';
 import { TabSession, type TabState } from './psmux/sessionManager';
@@ -126,6 +127,10 @@ const stopping = new Map<string, StopJob>();
  * 실행 목록에서 빼서 삭제·이어가기가 막히지 않게 한다. 메모리에만 두고(~/.claude는 쓰지 않음), 수정 시각이 바뀌면 무효.
  */
 const notRunning = new Map<number, number>();
+/** 부팅 시각 하한(epoch ms, 늦어지지 않음): 이보다 먼저 쓰인 세션 파일은 실행 목록에서 뺀다. */
+let bootFloor = Infinity;
+/** 세션 끊기에서 강제 종료를 제안한 대상: 대화 ID(소문자) → pid. force 요청은 같은 pid일 때만 종료한다. */
+const forceOffers = new Map<string, number>();
 const RUNNING_POLL_MS = 2500;
 /** 탭 없는 앱 세션 마지막 목록과 그 JSON(바뀌었을 때만 보낸다). */
 let detached: DetachedSessionDto[] = [];
@@ -1047,7 +1052,9 @@ function runningDto(): RunningDto[] {
 /** 실행 중인 대화 목록을 다시 읽고 바뀌었으면 렌더러에 알린다. */
 async function refreshRunning(): Promise<RunningConversation[]> {
   try {
-    const files = filterExcluded(await listRunningSessionFiles(), notRunning, sessionFileMtime);
+    // shortcut: 앱 시작 전에 시계가 앞으로 60초 넘게 바뀌었으면 첫 하한부터 늦어 살아 있는 세션을 숨길 수 있다, 그런 보고가 있으면 OS 부팅 시각(LastBootUpTime) 조회로 바꾼다
+    bootFloor = lowerBootFloor(bootFloor, Date.now(), uptime());
+    const files = filterExcluded(dropPreBoot(await listRunningSessionFiles(), sessionFileMtime, bootFloor), notRunning, sessionFileMtime);
     const metas = new Set(listMetaSessions(dataDir));
     running = buildRunning(files, pidAlive, (ps) => {
       const ours = isAppSessionName(ps) && metas.has(ps);
@@ -1056,6 +1063,8 @@ async function refreshRunning(): Promise<RunningConversation[]> {
   } catch (e) {
     log('warn', `running sessions read failed: ${errMsg(e)}`);
   }
+  // 실행 목록에서 빠진 대화의 강제 종료 제안은 버린다
+  for (const k of [...forceOffers.keys()]) if (!running.some((r) => r.sessionId.toLowerCase() === k)) forceOffers.delete(k);
   const dto = runningDto();
   const j = JSON.stringify(dto);
   if (j !== runningJson) {
@@ -1116,8 +1125,9 @@ async function findDetachedResumeSession(sessionId: string): Promise<string | nu
 /**
  * 히스토리 "세션 끊기…": 실행 중이고 탭으로 열려 있지 않은 대화의 세션을 끝낸다. 대상(앱 세션·외부 psmux 세션·psmux 밖 프로세스)은
  * 렌더러가 보낸 대화 ID로 main이 실행 목록에서 직접 찾고 실행 직전에 다시 확인한다. 같은 대상(alias 행 포함)의 요청은 같은 작업을 기다린다.
+ * force: 외부 psmux 세션이 목록에 없을 때 Claude Code 프로세스 강제 종료를 사용자가 확인함(실행 시점에 모든 확인을 다시 한다).
  */
-async function stopDetached(sessionId: string): Promise<HistoryStopDto> {
+async function stopDetached(sessionId: string, force = false): Promise<HistoryStopDto> {
   if (updates.sessionsLocked) return { ok: false, error: updateBusyError() };
   const sid = sessionId.slice(0, 8);
   const fail = (code: StopFailCode): HistoryStopDto => {
@@ -1127,14 +1137,19 @@ async function stopDetached(sessionId: string): Promise<HistoryStopDto> {
   if (opening.has(sessionId.toLowerCase())) return fail('opening');
   const list = await refreshRunning();
   const plan = planStop(sessionId, list, [...tabs.values()].map((t) => t.state()));
+  // 다른 요청의 작업에 합류하면 그 작업의 강제 종료 제안(pid)을 이 요청의 제안으로 돌려주지 않는다(제안은 그 요청 ID에만 기록됨)
+  const joined = (done: Promise<HistoryStopDto>): Promise<HistoryStopDto> => done.then(({ forcePid: _drop, ...r }) => r);
   if (typeof plan === 'string') {
     // planStop이 거부했어도(끊는 도중 목록이 바뀌어 미실행·탭 열림으로 보일 수 있음) alias 행 등 같은 대상을 이미 끊는 중이면 그 결과를 기다린다
     const name = findRunning(list, sessionId)?.psmuxSession;
     const cur = name ? stopping.get(name) : undefined;
-    return cur ? cur.done : fail(plan);
+    return cur ? joined(cur.done) : fail(plan);
   }
   const cur = stopping.get(plan.key);
-  if (cur) return cur.done;
+  if (cur) return joined(cur.done);
+  // 확인 창에 보여 준 pid와 지금 대상이 같을 때만 강제 종료(다르면 아래에서 지금 pid로 다시 제안)
+  const allowForce = takeForceOffer(forceOffers, sessionId, plan.pid, force);
+  if (force && !allowForce) log('warn', `history stop ${sid}: force not matched to an offer, re-checking`);
   // 목록을 읽는 사이(await) 같은 대상이 열리기 시작했거나 탭이 됐을 수 있다 → 등록 직후, 시작 전에 다시 본다(여기부터 시작까지 await 없음)
   const job: StopJob = { conn: null, done: Promise.resolve({ ok: false }) };
   stopping.set(plan.key, job);
@@ -1143,12 +1158,15 @@ async function stopDetached(sessionId: string): Promise<HistoryStopDto> {
     stopping.delete(plan.key);
     return fail(raced);
   }
-  job.done = runStop(plan, job).then((code) => {
+  job.done = runStop(plan, job, allowForce).then((code): HistoryStopDto => {
     if (code === null) {
-      log('info', `history stop ${sid}: ${plan.kind} closed`);
+      log('info', `history stop ${sid}: ${plan.kind} closed${allowForce ? ' (forced)' : ''}`);
       return { ok: true };
     }
-    return fail(code);
+    if (code !== 'session-gone') return fail(code);
+    // 렌더러는 이 pid로 확인 창을 띄우고 force로 다시 요청한다(main은 다시 찾은 대상이 이 pid일 때만 끝냄)
+    forceOffers.set(sessionId.toLowerCase(), plan.pid);
+    return { ...fail(code), forcePid: plan.pid };
   }, (e) => {
     log('error', `history stop ${sid} (${plan.kind}) failed: ${errMsg(e)}`);
     return { ok: false, error: stopFailMessage('error') };
@@ -1175,8 +1193,8 @@ function stopRace(plan: StopPlan, list: RunningConversation[]): StopFailCode | n
 }
 
 /** stopDetached 본체: 방식별로 끊고, 실행 목록에서 빠질 때까지 짧게 다시 읽어 렌더러에 바로 알린다. null = 성공. */
-async function runStop(plan: StopPlan, job: StopJob): Promise<StopFailCode | null> {
-  const code = plan.kind === 'process' ? await stopProcess(plan) : await stopPsmux(plan, job);
+async function runStop(plan: StopPlan, job: StopJob, force: boolean): Promise<StopFailCode | null> {
+  const code = plan.kind === 'process' ? await stopProcess(plan) : await stopPsmux(plan, job, force);
   // 끝난 뒤 Claude 프로세스가 사라지기까지 잠깐 걸릴 수 있어 몇 번 다시 읽는다(2.5초 폴링을 기다리지 않게).
   // 거부·실패면 기다리지 않고 한 번만 다시 읽는다(확정 거부로 실행 목록에서 빠진 행을 바로 반영)
   if (code !== null) {
@@ -1191,15 +1209,19 @@ async function runStop(plan: StopPlan, job: StopJob): Promise<StopFailCode | nul
   return code;
 }
 
-/** 앱 세션: 탭 ⋮ "종료…"와 같은 경로(탭 없이 붙어 리드에 팀 종료 요청 → 최대 30초 → kill-session). 외부 psmux 세션: 목록 확인 후 kill-session. */
-async function stopPsmux(plan: StopPlan, job: StopJob): Promise<StopFailCode | null> {
+/**
+ * 앱 세션: 탭 ⋮ "종료…"와 같은 경로(탭 없이 붙어 리드에 팀 종료 요청 → 최대 30초 → kill-session). 외부 psmux 세션: 목록 확인 후 kill-session.
+ * 외부 세션이 목록에 없으면(다른 psmux 서버·남은 세션 파일) 프로세스를 확인해 강제 종료를 제안하고, force면 다시 확인한 뒤 종료한다.
+ */
+async function stopPsmux(plan: StopPlan, job: StopJob, force: boolean): Promise<StopFailCode | null> {
   const name = plan.psmuxSession;
   if (!name || !isSafeSessionName(name)) return 'bad-name';
   const psmux = await resolvePsmux(settings.get().psmuxPath);
   if (!psmux) return 'no-psmux';
   if (plan.kind === 'psmux') {
-    // 정확히 같은 이름이 지금 목록에 있을 때만(-t 접두어 일치로 다른 세션을 끝내지 않게)
-    if (!(await listSessionNames(psmux)).includes(name)) return 'not-found';
+    // 정확히 같은 이름이 지금 목록에 있을 때만(-t 접두어 일치로 다른 세션을 끝내지 않게). 조회 실패는 list-failed
+    const absent = await resolveAbsentSession(await sessionGone(psmux, name), force, () => checkStopProcess(plan), () => killVerified(plan.pid));
+    if (absent !== 'present') return absent;
     // pid가 재사용돼 남은 세션 파일이 같은 이름의 새 세션을 가리킬 수 있다 → 세션 파일을 확인할 수 없으면 끊지 않는다
     const owner = await checkPsmuxOwner(plan);
     if (owner !== null) return owner === 'unknown' ? 'pid-mismatch' : owner;
@@ -1255,23 +1277,27 @@ async function sessionGone(psmux: string, name: string): Promise<boolean | null>
  * pid 재사용·앱 자신의 조상을 거른 뒤 taskkill /T /F.
  */
 async function stopProcess(plan: StopPlan): Promise<StopFailCode | null> {
-  const pid = plan.pid;
-  if (!isKillablePid(pid)) return 'bad-pid';
-  if (pid === process.pid || pid === process.ppid) return 'self';
-  // <pid>.json 자체를 다시 읽는다(다른 이름의 파일이 같은 pid를 담고 있어도 그것으로 통과하지 않게)
-  if (!sessionFileOwns(await readRunningSessionFile(pid), pid, new Set([plan.sessionId.toLowerCase()]), null)) return 'pid-mismatch';
-  if (!pidAlive(pid)) return 'not-running';
-  const mtimeMs = sessionFileMtime(pid);
-  if (mtimeMs === null) return 'pid-mismatch'; // 파일 이름의 pid와 내용의 pid가 다르거나 그새 지워짐
-  const info = await queryProcess(pid, process.pid);
-  if (info === 'gone') return 'not-running';
-  if (info === null) return 'error'; // PowerShell 실행·출력 해석 실패: 확인 못 한 것을 Claude 아님으로 보고하지 않는다
-  const refused = judgeKill(info, mtimeMs);
-  if (refused) {
-    log('warn', `history stop: pid ${pid} check=${refused}`);
-    if (isDefinitiveRefusal(refused, info)) excludeRunning(pid, mtimeMs);
-    return refused;
-  }
+  return (await checkStopProcess(plan)) ?? killVerified(plan.pid);
+}
+
+const killCheckDeps: KillCheckDeps = {
+  readSessionFile: readRunningSessionFile,
+  alive: pidAlive,
+  fileMtime: sessionFileMtime,
+  query: (pid) => queryProcess(pid, process.pid),
+  exclude: excludeRunning,
+  selfPids: [process.pid, process.ppid],
+};
+
+/** taskkill 직전 확인(psmux 밖은 tmux 없음, 사라진 외부 세션은 기록된 그 세션 이름이어야 함). null = 통과. */
+async function checkStopProcess(plan: StopPlan): Promise<StopFailCode | null> {
+  const refused = await checkKillable(plan.pid, new Set([plan.sessionId.toLowerCase()]), plan.psmuxSession, killCheckDeps);
+  if (refused) log('warn', `history stop: pid ${plan.pid} check=${refused}`);
+  return refused;
+}
+
+/** checkStopProcess를 통과한 pid의 트리 종료. 끝나기를 잠깐 기다리고, 남아 있으면 kill-failed. */
+async function killVerified(pid: number): Promise<StopFailCode | null> {
   const killed = await killProcessTree(pid);
   for (let i = 0; i < 10 && pidAlive(pid); i++) await new Promise((r) => setTimeout(r, 300));
   log('info', `history stop: taskkill pid ${pid} exit=${killed ? 0 : 'nonzero'}`);
@@ -1603,9 +1629,9 @@ function registerIpc(): void {
     (isSidList(ids) ? trashGroupPreview(uniqSids(ids)) : { ok: false, extra: 0, folders: 0, error: tr('ipc.badSessionId') }));
   ipcMain.handle('history:trashGroup', (_e, ids: unknown): Promise<TrashResultDto> | TrashResultDto =>
     (isSidList(ids) ? trashGroup(uniqSids(ids)) : { ok: false, moved: 0, failed: 0, error: tr('ipc.badSessionId') }));
-  // 세션 끊기: 렌더러는 대화 ID만 보낸다(psmux 세션 이름·pid는 main이 실행 목록에서 찾음)
-  ipcMain.handle('history:terminate', (_e, sid: unknown): Promise<HistoryStopDto> | HistoryStopDto =>
-    (isSid(sid) ? stopDetached(sid) : { ok: false, error: tr('ipc.badSessionId') }));
+  // 세션 끊기: 렌더러는 대화 ID(+ 강제 종료 확인 여부)만 보낸다(psmux 세션 이름·pid는 main이 실행 목록에서 찾음)
+  ipcMain.handle('history:terminate', (_e, sid: unknown, force: unknown): Promise<HistoryStopDto> | HistoryStopDto =>
+    (isSid(sid) ? stopDetached(sid, force === true) : { ok: false, error: tr('ipc.badSessionId') }));
   // 탭 없는 앱 세션: 다시 연결(새 탭)·끊기(종료 요청 없이 kill-session). 이름은 앱 세션 형식만 받는다
   ipcMain.handle('session:attach', (_e, name: unknown): Promise<OpenResult> | OpenResult =>
     (isStr(name, 200) && isAppSessionName(name) ? attachSession(name) : { ok: false, error: tr('ipc.badSessionId') }));

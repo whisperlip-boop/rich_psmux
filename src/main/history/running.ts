@@ -110,6 +110,62 @@ export function filterExcluded(files: RunningSessionFile[], excluded: Map<number
   });
 }
 
+/** 시계 반올림·uptime 오차로 살아 있는 세션을 숨기지 않게, 부팅 60초 전보다 먼저 쓰인 파일만 부팅 전 파일로 본다. */
+export const BOOT_MARGIN_MS = 60_000;
+
+/**
+ * 부팅 전에 마지막으로 쓰인 sessions/<pid>.json을 뺀다(재부팅을 넘기는 프로세스는 없으므로 그 pid는 재사용된 다른 프로세스).
+ *
+ * Args:
+ *   files: sessions/<pid>.json 내용.
+ *   mtimeOf: pid의 세션 파일 수정 시각(ms, 읽지 못하면 null → 빼지 않음).
+ *   bootMs: 부팅 시각(epoch ms).
+ *
+ * Returns:
+ *   부팅 전 파일을 뺀 목록.
+ */
+export function dropPreBoot(files: RunningSessionFile[], mtimeOf: (pid: number) => number | null, bootMs: number): RunningSessionFile[] {
+  return files.filter((f) => {
+    const m = mtimeOf(f.pid);
+    return m === null || m >= bootMs - BOOT_MARGIN_MS;
+  });
+}
+
+/**
+ * 부팅 시각 하한을 갱신한다(이전 값보다 늦어지지 않음). 폴링마다 다시 계산하면 시계가 앞으로 바뀐 뒤 부팅 시각이 늦어져
+ * 살아 있는 세션 파일을 부팅 전으로 볼 수 있어서다.
+ *
+ * Args:
+ *   prev: 이전 하한(처음은 Infinity).
+ *   nowMs: 현재 시각(epoch ms).
+ *   uptimeSec: OS 가동 시간(초).
+ *
+ * Returns:
+ *   min(prev, nowMs - uptimeSec*1000).
+ */
+export function lowerBootFloor(prev: number, nowMs: number, uptimeSec: number): number {
+  return Math.min(prev, nowMs - uptimeSec * 1000);
+}
+
+/**
+ * 강제 종료 요청을 직전 제안과 맞춘다. 제안은 한 번만 쓰고 지운다.
+ *
+ * Args:
+ *   offers: 대화 ID(소문자) → 강제 종료를 제안한 pid.
+ *   sessionId: 요청한 대화 ID.
+ *   pid: 지금 다시 찾은 대상 pid.
+ *   force: 렌더러가 강제 종료 확인을 보냈는지.
+ *
+ * Returns:
+ *   확인한 pid와 지금 pid가 같을 때만 true(다르면 호출부가 지금 pid로 다시 제안).
+ */
+export function takeForceOffer(offers: Map<string, number>, sessionId: string, pid: number, force: boolean): boolean {
+  const k = sessionId.toLowerCase();
+  const offered = offers.get(k);
+  offers.delete(k);
+  return force && offered === pid;
+}
+
 /**
  * 실행 중인 대화 목록을 만든다.
  *
@@ -166,11 +222,16 @@ export interface StopPlan {
   pid: number;
 }
 
-/** 세션 끊기 거부·실패 사유 코드(로그에는 이 코드만 남긴다). */
+/**
+ * 세션 끊기 거부·실패 사유 코드(로그에는 이 코드만 남긴다).
+ * list-failed = psmux 목록 조회 실패(없음으로 보지 않음). session-gone = 기록된 psmux 세션은 목록에 없고 Claude Code 프로세스는
+ * 확인됨(렌더러가 확인 후 강제 종료를 다시 요청할 수 있음).
+ */
 export type StopFailCode =
   | 'not-running' | 'tab-open' | 'bad-name' | 'bad-pid' | 'opening'
   | 'no-psmux' | 'no-meta' | 'not-found' | 'attach-failed' | 'still-alive'
-  | 'pid-mismatch' | 'not-claude' | 'self' | 'kill-failed' | 'has-conversation' | 'error';
+  | 'pid-mismatch' | 'not-claude' | 'self' | 'kill-failed' | 'has-conversation' | 'error'
+  | 'list-failed' | 'session-gone';
 
 /** 사유 코드 → 사용자 안내 문구 키. */
 const STOP_FAIL_KEY: Record<StopFailCode, MsgKey> = {
@@ -190,6 +251,8 @@ const STOP_FAIL_KEY: Record<StopFailCode, MsgKey> = {
   'kill-failed': 'stop.killFailed',
   'has-conversation': 'stop.hasConversation',
   error: 'stop.error',
+  'list-failed': 'sessions.readFailed',
+  'session-gone': 'stop.notFound',
 };
 
 /** 사유 코드 → 사용자 안내(현재 UI 언어 한 줄). */

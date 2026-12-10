@@ -80,7 +80,7 @@ const api: CtdApi = {
   trashHistory: (sessionId) => ipcRenderer.invoke('history:trash', sessionId),
   trashGroupPreview: (sessionIds) => ipcRenderer.invoke('history:trashGroupPreview', sessionIds),
   trashGroup: (sessionIds) => ipcRenderer.invoke('history:trashGroup', sessionIds),
-  terminateHistory: (sessionId) => ipcRenderer.invoke('history:terminate', sessionId),
+  terminateHistory: (sessionId, force) => ipcRenderer.invoke('history:terminate', sessionId, force === true),
   attachDetached: (session) => ipcRenderer.invoke('session:attach', session),
   stopDetached: (session) => ipcRenderer.invoke('session:stopDetached', session),
   logout: () => ipcRenderer.invoke('auth:logout'),

@@ -89,12 +89,19 @@ export function LogoutDialog({ openTabs, busy, onConfirm, onClose }: { openTabs:
  *
  * Args:
  *   target: 끊을 대상.
+ *   forcePid: main이 강제 종료를 제안한 pid(psmux 세션이 목록에 없음). 있으면 "찾지 못함" 안내 + 프로세스 종료 문구.
  *
  * Returns:
  *   확인 창 본문.
  */
-export function stopSessionMessage(target: StopTarget): string {
+export function stopSessionMessage(target: StopTarget, forcePid?: number): string {
   const tail = t('stop.tail');
+  // 새 문구 없이 기존 두 문장을 잇는다(모든 언어 사전에 이미 있음)
+  if (forcePid !== undefined) {
+    const head = t('stop.notFound');
+    // 전각 마침표(ja·zh) 뒤에는 공백을 넣지 않는다
+    return `${head}${head.endsWith('。') ? '' : ' '}${t('stop.askProcess', { pid: String(forcePid), tail })}`;
+  }
   if (target.kind === 'psmux') return t('stop.askPsmux', { name: target.name ?? '', tail });
   if (target.kind === 'process') return t('stop.askProcess', { pid: String(target.pid ?? ''), tail });
   return t('stop.askApp', { tail });

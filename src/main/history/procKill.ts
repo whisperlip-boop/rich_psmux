@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 
-import { isKillablePid, type StopFailCode } from './running';
+import { isKillablePid, sessionFileOwns, type StopFailCode } from './running';
 
 /** Claude Code로 인정하는 프로세스 이미지 이름(소문자). 네이티브 설치는 claude.exe, npm 설치는 node.exe. */
 const CLAUDE_IMAGES = new Set(['claude.exe', 'claude', 'node.exe', 'node']);
@@ -102,8 +102,9 @@ export function parseProcessInfo(out: string): ProcessInfo | 'gone' | null {
  *   null = 허용, 아니면 거부 사유 코드(not-claude·pid-mismatch·self).
  */
 export function judgeKill(info: ProcessInfo, sessionFileMtimeMs: number): StopFailCode | null {
-  if (!isClaudeImage(info.name) || !info.commandLine.toLowerCase().includes('claude')) return 'not-claude';
+  // 생성 시각을 먼저 본다: 명령줄을 못 읽는(관리자·다른 사용자) 재사용 pid도 pid-mismatch(확정 거부)로 실행 목록에서 빠지게
   if (!Number.isFinite(sessionFileMtimeMs) || info.createdMs > sessionFileMtimeMs) return 'pid-mismatch';
+  if (!isClaudeImage(info.name) || !info.commandLine.toLowerCase().includes('claude')) return 'not-claude';
   if (info.isAncestor) return 'self';
   return null;
 }
@@ -127,6 +128,73 @@ export function isDefinitiveRefusal(code: StopFailCode | null, info: ProcessInfo
   if (code === 'pid-mismatch') return true;
   if (code !== 'not-claude') return false;
   return !isClaudeImage(info.name) || (info.commandLine !== '' && !info.commandLine.toLowerCase().includes('claude'));
+}
+
+/** checkKillable이 쓰는 입력(main은 실제 파일·프로세스, 테스트는 가짜를 넣는다). */
+export interface KillCheckDeps {
+  /** sessions/<pid>.json 다시 읽기(없거나 읽지 못하면 null). */
+  readSessionFile: (pid: number) => Promise<{ pid: number | null; sessionId: string; tmux?: string } | null>;
+  alive: (pid: number) => boolean;
+  /** sessions/<pid>.json 수정 시각(ms, 없으면 null). */
+  fileMtime: (pid: number) => number | null;
+  query: (pid: number) => Promise<ProcessInfo | 'gone' | null>;
+  /** 확정 거부(이 파일의 pid는 그 Claude Code가 아님)면 실행 목록에서 뺀다. */
+  exclude: (pid: number, mtimeMs: number) => void;
+  /** 앱 자신과 부모 pid(종료 거부). */
+  selfPids: number[];
+}
+
+/**
+ * Claude Code 프로세스를 taskkill하기 직전 확인(psmux 밖 프로세스, 기록된 psmux 세션이 사라진 프로세스 공용).
+ *
+ * Args:
+ *   pid: 실행 목록의 pid.
+ *   sessionIds: 이 대화로 인정하는 ID(소문자).
+ *   psmuxSession: 세션 파일 tmux에 기록돼 있어야 하는 psmux 세션 이름(psmux 밖이면 null).
+ *   deps: 파일·프로세스 확인 함수.
+ *
+ * Returns:
+ *   null = 종료해도 됨, 아니면 거부 코드. 확정 거부는 deps.exclude로 실행 목록에서 뺀다.
+ */
+export async function checkKillable(pid: number, sessionIds: Set<string>, psmuxSession: string | null, deps: KillCheckDeps): Promise<StopFailCode | null> {
+  if (!isKillablePid(pid)) return 'bad-pid';
+  if (deps.selfPids.includes(pid)) return 'self';
+  // <pid>.json 자체를 다시 읽는다(다른 이름의 파일이 같은 pid를 담고 있어도 그것으로 통과하지 않게)
+  if (!sessionFileOwns(await deps.readSessionFile(pid), pid, sessionIds, psmuxSession)) return 'pid-mismatch';
+  if (!deps.alive(pid)) return 'not-running';
+  const mtimeMs = deps.fileMtime(pid);
+  if (mtimeMs === null) return 'pid-mismatch'; // 파일 이름의 pid와 내용의 pid가 다르거나 그새 지워짐
+  const info = await deps.query(pid);
+  if (info === 'gone') return 'not-running';
+  if (info === null) return 'error'; // PowerShell 실행·출력 해석 실패: 확인 못 한 것을 Claude 아님으로 보고하지 않는다
+  const refused = judgeKill(info, mtimeMs);
+  if (refused && isDefinitiveRefusal(refused, info)) deps.exclude(pid, mtimeMs);
+  return refused;
+}
+
+/**
+ * 외부 psmux 세션 끊기: 목록 확인 결과에 따라 kill-session으로 갈지, 사라진 세션의 Claude Code를 어떻게 할지 정한다.
+ *
+ * Args:
+ *   gone: 정확히 같은 이름이 목록에 없는지(null = 목록 조회 실패).
+ *   force: 사용자가 강제 종료 확인 창에서 확인했는지. 확인은 실행 시점에 check로 다시 한다.
+ *   check: checkKillable 결과.
+ *   kill: 확인을 통과한 pid 종료(null = 종료됨).
+ *
+ * Returns:
+ *   'present' = 세션이 있으니 kill-session 경로로, 그 밖은 끊기 결과(null = 성공, session-gone = 강제 종료 제안).
+ */
+export async function resolveAbsentSession(
+  gone: boolean | null,
+  force: boolean,
+  check: () => Promise<StopFailCode | null>,
+  kill: () => Promise<StopFailCode | null>,
+): Promise<StopFailCode | null | 'present'> {
+  if (gone === null) return 'list-failed'; // 조회 실패를 "없음"으로 보지 않는다(강제 종료도 제안하지 않음)
+  if (!gone) return 'present';
+  const refused = await check();
+  if (refused) return refused;
+  return force ? kill() : 'session-gone';
 }
 
 function run(exe: string, args: string[], timeout = 10000): Promise<{ code: number; out: string }> {

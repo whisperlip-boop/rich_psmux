@@ -49,6 +49,8 @@ const CANCEL_BTN = '.modal__actions .btn-secondary';
 interface StopAsk {
   item: HistoryItemDto;
   target: StopTarget;
+  /** main이 강제 종료를 제안한 pid(psmux 세션이 목록에 없음). 확인하면 force로 다시 요청한다. */
+  forcePid?: number;
 }
 
 /** 앱 루트 컴포넌트. */
@@ -383,18 +385,21 @@ export function App() {
     else setError(t('stop.notRunning'));
   };
   /** 세션 끊기: 실패는 오류 줄 한 줄. 끊는 중에는 같은 대상을 다시 요청하지 않는다(main도 같은 작업으로 묶음). */
-  const doStop = async ({ item, target }: StopAsk): Promise<void> => {
+  const doStop = async ({ item, target, forcePid }: StopAsk): Promise<void> => {
     setStopAsk(null);
     if (stopping.has(target.key)) return;
     setStopping((s) => new Set(s).add(target.key));
     // 확인 창을 띄운 사이 상태가 바뀌었어도 main에 보내 거부 사유를 안내받는다(대상은 main이 다시 찾음)
-    const r = await safeIpc(() => window.ctd.terminateHistory(item.sessionId), null, setError, t('action.stopSession'));
+    const r = await safeIpc(() => window.ctd.terminateHistory(item.sessionId, forcePid !== undefined), null, setError, t('action.stopSession'));
     setStopping((s) => {
       const n = new Set(s);
       n.delete(target.key);
       return n;
     });
-    if (r && !r.ok) setError(r.error ?? t('stop.error'));
+    // psmux 세션이 없으면 강제 종료를 한 번 더 묻는다. 그사이 어떤 대화상자든(.modal: 앱의 모든 확인 창 공용) 열려 있으면 그 위에 띄우지 않고
+    // 오류 줄로만 알린다(사용자가 읽고 있는 다른 창에서 이 pid의 종료를 확인하지 않게). pid가 바뀌어 다시 제안되면 새 pid로 다시 묻는다
+    if (r && !r.ok && r.forcePid !== undefined && document.querySelector('.modal') === null) setStopAsk({ item, target, forcePid: r.forcePid });
+    else if (r && !r.ok) setError(r.error ?? t('stop.error'));
   };
   /** 탭 없는 앱 세션 다시 연결(새 탭). */
   const attachDetached = (d: DetachedSessionDto): void => {
@@ -975,7 +980,7 @@ export function App() {
             onConfirm={() => { const id = endTab.tabId; setConfirmEnd(null); void safeIpc(() => window.ctd.terminateTab(id), false, setError, t('action.endTeam')); }} />
         )}
         {stopAsk && (
-          <EndSessionDialog label={t('app.stopSession')} message={stopSessionMessage(stopAsk.target)} sub={displayTitle(stopAsk.item, now)} confirmText={t('app.stop')}
+          <EndSessionDialog label={t('app.stopSession')} message={stopSessionMessage(stopAsk.target, stopAsk.forcePid)} sub={displayTitle(stopAsk.item, now)} confirmText={t('app.stop')}
             onClose={() => setStopAsk(null)} onConfirm={() => void doStop(stopAsk)} />
         )}
         {stopDetachedAsk && (

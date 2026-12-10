@@ -3,9 +3,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { inputToCommands, splitSubmit } from '../../src/main/controlMode/quote';
-import { isClaudeImage, isDefinitiveRefusal, judgeKill, judgeOwner, parseProcessInfo, processInfoScript, type ProcessInfo } from '../../src/main/history/procKill';
-import { buildRunning, filterExcluded, isKillablePid, isSafeSessionName, pidAlive, pidOwnAlive, planStop, sessionFileOwns, stopFailMessage, type OpenTabRef, type RunningConversation } from '../../src/main/history/running';
+import {
+  checkKillable, isClaudeImage, isDefinitiveRefusal, judgeKill, judgeOwner, parseProcessInfo, processInfoScript, resolveAbsentSession, type KillCheckDeps, type ProcessInfo,
+} from '../../src/main/history/procKill';
+import { BOOT_MARGIN_MS, buildRunning, dropPreBoot, filterExcluded, lowerBootFloor, takeForceOffer, isKillablePid, isSafeSessionName, pidAlive, pidOwnAlive, planStop, sessionFileOwns, stopFailMessage, type OpenTabRef, type RunningConversation } from '../../src/main/history/running';
 import type { HistoryItemDto, RunningDto, TabStateDto } from '../../src/shared/api';
+import { setLang, SOURCE_LANG } from '../../src/shared/i18n';
 import { stopSessionMessage } from '../../src/renderer/components/MenuDialogs';
 import { isFreshTab, itemDot, stopTarget, trashBlockedReason } from '../../src/renderer/history';
 
@@ -271,6 +274,17 @@ describe('psmux 경로 pid 확인·확정 거부 제외 캐시', () => {
     expect(filterExcluded(files, new Map(), () => mtime)).toBe(files);
   });
 
+  it('부팅 전 세션 파일: 부팅(여유 포함)보다 먼저 쓰인 파일만 빼고, 수정 시각을 못 읽으면 그대로', () => {
+    // 재현 사례: 파일 12-01, 부팅 12-03, pid는 시스템 프로세스가 재사용
+    const boot = Date.UTC(2026, 11, 3, 0, 58, 52);
+    const files = [{ pid: 2032, sessionId: 'stale' }, { pid: 3000, sessionId: 'live' }, { pid: 4000, sessionId: 'edge' }, { pid: 5000, sessionId: 'unknown' }];
+    const mt: Record<number, number | null> = { 2032: Date.UTC(2026, 11, 1, 7, 27, 32), 3000: boot + 3600000, 4000: boot - BOOT_MARGIN_MS, 5000: null };
+    expect(dropPreBoot(files, (pid) => mt[pid], boot).map((f) => f.sessionId)).toEqual(['live', 'edge', 'unknown']);
+    // 여유보다 1ms 더 이르면 부팅 전 파일
+    mt[4000] = boot - BOOT_MARGIN_MS - 1;
+    expect(dropPreBoot(files, (pid) => mt[pid], boot).map((f) => f.sessionId)).toEqual(['live', 'unknown']);
+  });
+
   it('pid-mismatch 안내: 실행 중이 아닐 수 있음', () => {
     expect(stopFailMessage('pid-mismatch')).toMatch(/실행 중이 아닐 수 있어/);
   });
@@ -295,6 +309,134 @@ describe('끊기 직전 <pid>.json이 대상을 가리키는지', () => {
     expect(sessionFileOwns({ pid: 500, sessionId: 'new-id' }, 500, ids, null)).toBe(true);
     expect(sessionFileOwns({ pid: 500, sessionId: 'new-id', tmux: 'extsess:@0.%0' }, 500, ids, null)).toBe(false);
     expect(sessionFileOwns({ pid: 500, sessionId: 'new-id', tmux: 'bad name:@0.%0' }, 500, ids, null)).toBe(false);
+  });
+});
+
+describe('외부 psmux 세션이 목록에 없을 때(남은 세션 파일·다른 psmux 서버)', () => {
+  const mtime = Date.UTC(2026, 11, 1, 7, 27, 32);
+  const claude: ProcessInfo = { name: 'claude.exe', commandLine: '"C:\\x\\claude.exe" --agent ceo', createdMs: mtime - 60000, isAncestor: false };
+  const file = { pid: 2032, sessionId: 'sid-a', tmux: 'extsess:@1.%1' };
+  const deps = (o: Partial<KillCheckDeps> = {}): KillCheckDeps & { excluded: number[] } => {
+    const excluded: number[] = [];
+    return { readSessionFile: async () => file, alive: () => true, fileMtime: () => mtime, query: async () => claude, exclude: (pid) => excluded.push(pid), selfPids: [9001, 9002], excluded, ...o };
+  };
+  const check = (d: KillCheckDeps, pid = 2032, session: string | null = 'extsess'): Promise<string | null> => checkKillable(pid, new Set(['sid-a']), session, d);
+
+  it('목록 조회 실패는 not-found가 아니라 list-failed, 확인·종료를 하지 않는다', async () => {
+    const c = vi.fn(async () => null);
+    const k = vi.fn(async () => null);
+    expect(await resolveAbsentSession(null, true, c, k)).toBe('list-failed');
+    expect(c).not.toHaveBeenCalled();
+    expect(k).not.toHaveBeenCalled();
+    expect(stopFailMessage('list-failed')).toBe('psmux 세션 목록을 읽지 못했습니다.');
+  });
+
+  it('목록에 있으면 kill-session 경로(present), 없고 확인 통과면 강제 종료 제안, force일 때만 종료', async () => {
+    const k = vi.fn(async () => null);
+    expect(await resolveAbsentSession(false, true, async () => null, k)).toBe('present');
+    expect(await resolveAbsentSession(true, false, async () => null, k)).toBe('session-gone');
+    expect(k).not.toHaveBeenCalled();
+    expect(await resolveAbsentSession(true, true, async () => null, k)).toBeNull();
+    expect(k).toHaveBeenCalledTimes(1);
+    // force여도 실행 시점 확인이 거부하면 종료하지 않는다
+    expect(await resolveAbsentSession(true, true, async () => 'not-claude', k)).toBe('not-claude');
+    expect(k).toHaveBeenCalledTimes(1);
+  });
+
+  it('checkKillable: 기록된 세션 이름의 세션 파일 + 살아 있는 Claude Code면 통과', async () => {
+    expect(await check(deps())).toBeNull();
+  });
+
+  it('거부: 세션 파일 불일치(세션 이름·대화 ID·내용 pid·파일 없음)', async () => {
+    expect(await check(deps(), 2032, 'other')).toBe('pid-mismatch');
+    expect(await check(deps(), 2032, null)).toBe('pid-mismatch'); // tmux가 있는 파일을 psmux 밖으로 보지 않음
+    expect(await check(deps({ readSessionFile: async () => ({ ...file, sessionId: 'someone-else' }) }))).toBe('pid-mismatch');
+    expect(await check(deps({ readSessionFile: async () => ({ ...file, pid: 7777 }) }))).toBe('pid-mismatch');
+    expect(await check(deps({ readSessionFile: async () => null }))).toBe('pid-mismatch');
+    expect(await check(deps({ fileMtime: () => null }))).toBe('pid-mismatch');
+  });
+
+  it('거부: Claude Code 아님·pid 재사용(재현 사례: 시스템 프로세스가 pid 재사용)은 실행 목록에서 뺀다', async () => {
+    const d1 = deps({ query: async () => ({ name: 'WUDFHost.exe', commandLine: '', createdMs: mtime + 86400000, isAncestor: false }) });
+    expect(await check(d1)).toBe('pid-mismatch'); // 생성 시각을 먼저 본다
+    expect(d1.excluded).toEqual([2032]);
+    const d0 = deps({ query: async () => ({ name: 'WUDFHost.exe', commandLine: '', createdMs: mtime - 1, isAncestor: false }) });
+    expect(await check(d0)).toBe('not-claude');
+    expect(d0.excluded).toEqual([2032]);
+    // 명령줄을 못 읽는 claude.exe(관리자·다른 사용자)라도 세션 파일보다 늦게 생겼으면 재사용 pid → 제외
+    const d4 = deps({ query: async () => ({ ...claude, commandLine: '', createdMs: mtime + 1 }) });
+    expect(await check(d4)).toBe('pid-mismatch');
+    expect(d4.excluded).toEqual([2032]);
+    // 생성 시각을 모르면 제외하지 않는다(CIM 해석 실패 = error, 비교 불가한 값 = not-claude 비확정)
+    const d5 = deps({ query: async () => null });
+    expect(await check(d5)).toBe('error');
+    expect(d5.excluded).toEqual([]);
+    const d6 = deps({ query: async () => ({ ...claude, commandLine: '', createdMs: Number.NaN }) });
+    expect(await check(d6)).toBe('not-claude');
+    expect(d6.excluded).toEqual([]);
+    const d2 = deps({ query: async () => ({ ...claude, createdMs: mtime + 1 }) });
+    expect(await check(d2)).toBe('pid-mismatch');
+    expect(d2.excluded).toEqual([2032]);
+    // 명령줄을 못 읽은 claude.exe(관리자 실행 등)는 거부하되 실행 목록에는 남긴다
+    const d3 = deps({ query: async () => ({ ...claude, commandLine: '' }) });
+    expect(await check(d3)).toBe('not-claude');
+    expect(d3.excluded).toEqual([]);
+  });
+
+  it('거부: 앱 자신·부모 pid, 앱의 조상, pid 형식', async () => {
+    const q = vi.fn(async () => claude);
+    expect(await check(deps({ query: q }), 9001)).toBe('self');
+    expect(await check(deps({ query: q }), 9002)).toBe('self');
+    expect(q).not.toHaveBeenCalled();
+    expect(await check(deps({ query: async () => ({ ...claude, isAncestor: true }) }))).toBe('self');
+    expect(await check(deps(), 4)).toBe('bad-pid');
+  });
+
+  it('프로세스가 이미 끝남: not-running(확인 조회도 하지 않음), 조회 중 사라짐도 not-running, 조회 실패는 error', async () => {
+    const q = vi.fn(async () => claude);
+    expect(await check(deps({ alive: () => false, query: q }))).toBe('not-running');
+    expect(q).not.toHaveBeenCalled();
+    expect(await check(deps({ query: async () => 'gone' }))).toBe('not-running');
+    expect(await check(deps({ query: async () => null }))).toBe('error');
+  });
+
+  it('강제 종료는 제안한 pid와 지금 pid가 같을 때만, 제안은 한 번 쓰면 지워진다', () => {
+    const offers = new Map<string, number>([['sid-a', 2032]]);
+    expect(takeForceOffer(offers, 'SID-A', 2033, true)).toBe(false); // pid가 바뀜 → 종료 안 함(호출부가 새 pid로 다시 제안)
+    expect(offers.has('sid-a')).toBe(false);
+    offers.set('sid-a', 2032);
+    expect(takeForceOffer(offers, 'sid-a', 2032, true)).toBe(true);
+    expect(takeForceOffer(offers, 'sid-a', 2032, true)).toBe(false); // 이미 씀
+    expect(takeForceOffer(new Map(), 'sid-a', 2032, true)).toBe(false); // 제안 없이 온 force
+    offers.set('sid-a', 2032);
+    expect(takeForceOffer(offers, 'sid-a', 2032, false)).toBe(false);
+    expect(offers.size).toBe(0);
+  });
+
+  it('부팅 시각 하한은 늦어지지 않는다(시계를 앞으로 바꿔도), 앞당겨지는 것은 받는다', () => {
+    let floor = lowerBootFloor(Infinity, 1_000_000_000, 3600);
+    expect(floor).toBe(1_000_000_000 - 3_600_000);
+    floor = lowerBootFloor(floor, 1_000_000_000 + 600_000 + 10_000, 3610); // 시계 10분 앞으로
+    expect(floor).toBe(1_000_000_000 - 3_600_000);
+    floor = lowerBootFloor(floor, 1_000_000_000 - 600_000 + 20_000, 3620); // 시계 10분 뒤로
+    expect(floor).toBe(1_000_000_000 - 600_000 - 3_600_000);
+  });
+
+  it('강제 종료 확인 문구: 전각 마침표(ja) 뒤에는 공백 없음', () => {
+    setLang('ja');
+    try {
+      const msg = stopSessionMessage({ kind: 'psmux', key: 'x', name: 'x', pid: 7 }, 7);
+      expect(msg).toContain('。');
+      expect(msg).not.toMatch(/。 /);
+    } finally {
+      setLang(SOURCE_LANG);
+    }
+  });
+
+  it('강제 종료 확인 문구: 찾지 못함 안내 + 프로세스 종료 안내(pid)', () => {
+    const msg = stopSessionMessage({ kind: 'psmux', key: 'extsess', name: 'extsess', pid: 2032 }, 2032);
+    expect(msg.startsWith('psmux 세션 목록에서 이 세션을 찾지 못했습니다. ')).toBe(true);
+    expect(msg).toMatch(/Claude Code\(PID 2032\)가 종료됩니다/);
   });
 });
 
