@@ -8,12 +8,14 @@ import type { AddonDef, AddonHost, AddonLabels, OfficeInstance } from '../../sha
 import type { TabStateDto } from '../../shared/api';
 import { t } from '../i18n';
 import { safeIpc } from '../ipc';
-import { DOCK_H_STEP, dockHeight, dockMinHeight, dockTarget, SPLIT_END_EVENT, type TabUi } from '../layout';
+import { DOCK_DEFAULT_ROWS, DOCK_H_STEP, DOCK_MIN_ROWS, dockExtra, dockHeight, dockMinHeight, dockTarget, SPLIT_END_EVENT, type TabUi } from '../layout';
 import { getTerminal } from '../terminals';
 import { Card } from './Card';
 
-/** 처음 잴 때까지만 쓰는 하단 영역 높이(px): 터미널 영역이 보여야 잴 수 있다. 재고 나면 잰 최소 높이가 기본. */
+/** 처음 잴 때까지만 쓰는 하단 영역 최소 높이(px): 터미널 영역이 보여야 잴 수 있다. 재고 나면 잰 5줄 높이가 최소. */
 const DOCK_FIRST_H = 240;
+/** 처음 잴 때까지만 쓰는 기본 높이(px, 최대로 줄임): 보통 창은 잰 16줄 높이 근처로 열려 잰 뒤 크게 바뀌지 않는다. */
+const DOCK_FIRST_DEF_H = 400;
 
 interface OfficeViewProps {
   tab: TabStateDto;
@@ -49,12 +51,19 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
   const target = dockTarget(tab.panes.map((p) => p.paneId), tab.leadPaneId, ui.activePane);
   const pane = target ? tab.panes.find((p) => p.paneId === target) : undefined;
   const collapsed = !!ui.dockCollapsed;
-  /** 잰 값: min = 터미널 5줄이 보이는 하단 영역 높이(= 기본), office = 사무실 화면 높이. 재기 전에는 null. */
-  const [box, setBox] = useState<{ min: number | null; office: number }>({ min: null, office: 0 });
+  /**
+   * 잰 값(재기 전에는 null): min = 터미널 5줄, defH = 16줄(기본)이 보이는 하단 영역 높이. office = 사무실 화면 높이,
+   * banner = 배너가 카드에 더한 높이.
+   */
+  const [box, setBox] = useState<{ min: number | null; defH: number | null; office: number; banner: number }>({ min: null, defH: null, office: 0, banner: 0 });
   const maxH = box.office > 0 ? box.office - def.minSceneHeight : Number.POSITIVE_INFINITY;
   const minH = box.min ?? 0;
-  // 저장값은 사용자가 바꿀 때만 쓴다(창을 잠시 줄여도 고른 높이를 잃지 않게). 보일 때만 [최소, 최대]로 맞춘다(재기 전 최소는 DOCK_FIRST_H)
-  const dockH = dockHeight(ui.dockH, box.min ?? DOCK_FIRST_H, maxH);
+  const measured = box.min !== null;
+  // 저장값은 사용자가 바꿀 때만 쓴다(창을 잠시 줄여도 고른 높이를 잃지 않게). 보일 때만 [최소, 최대]로 맞춘다(재기 전에는 DOCK_FIRST_H·DOCK_FIRST_DEF_H)
+  const dockH = dockHeight(ui.dockH, box.min ?? DOCK_FIRST_H, maxH, box.defH ?? DOCK_FIRST_DEF_H);
+  // 초상화 자리는 배너가 더한 높이를 뺀다(배너가 떴다 사라져도 초상화 정수 배율이 튀지 않게)
+  const extraOf = (stored: number | undefined): number =>
+    (box.min === null || box.defH === null ? 0 : dockExtra(stored, box.min, box.defH, box.banner, maxH));
 
   useEffect(() => {
     const el = stageRef.current;
@@ -82,13 +91,14 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
       failRef.current(e);
     }
   }, [tab, target, visible]);
+  // 잰 뒤에만 초상화 자리를 준다(재기 전 임시 높이 DOCK_FIRST_H로 한 번 그렸다가 줄어드는 것 방지). 잰 뒤에는 최소가 바뀌어도 다시 주지 않는다
   useEffect(() => {
     try {
-      inst.current?.setPortraitHost(collapsed ? null : portraitRef.current);
+      inst.current?.setPortraitHost(collapsed || !measured ? null : portraitRef.current);
     } catch (e) {
       failRef.current(e);
     }
-  }, [collapsed]);
+  }, [collapsed, measured]);
 
   // 하단 영역 최소 높이·사무실 높이 재기. 터미널 영역(입력 막대·배너가 바뀌면 커지고 줄어듦)과 xterm 화면(글꼴이 바뀌면 바뀜),
   // 사무실 화면(창 크기)을 지켜본다. 터미널은 Card가 나중에 붙일 수 있어(복원 직후 등) 잴 때마다 다시 찾고, 처음 잴 때까지 프레임마다 다시 본다.
@@ -113,10 +123,21 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
       if (!office) return;
       const rows = pane ? getTerminal(tab.tabId, pane.paneId)?.term.rows ?? 0 : 0;
       const termH = term?.getBoundingClientRect().height ?? 0;
-      const min = screen && rows > 0 && termH > 0 ? dockMinHeight(dock.getBoundingClientRect().height, termH, screen.getBoundingClientRect().height / rows) : null;
+      // 최소(5줄)와 기본(16줄)은 같은 번에 같은 식으로 잰다
+      const at = screen && rows > 0 && termH > 0
+        ? (n: number): number => dockMinHeight(dock.getBoundingClientRect().height, termH, screen.getBoundingClientRect().height / rows, n)
+        : null;
+      const min = at ? at(DOCK_MIN_ROWS) : null;
+      const defH = at ? at(DOCK_DEFAULT_ROWS) : null;
+      // 배너가 뜨면 터미널이 줄어 위 ResizeObserver가 부르므로 min과 같은 번에 잰다(둘이 어긋난 한 프레임이 없게)
+      let banner = 0;
+      for (const el of dock.querySelectorAll<HTMLElement>('.card__banner')) {
+        const cs = getComputedStyle(el);
+        banner += el.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+      }
       setBox((b) => {
-        const next = { min: min ?? b.min, office };
-        return next.min === b.min && next.office === b.office ? b : next;
+        const next = { min: min ?? b.min, defH: defH ?? b.defH, office, banner };
+        return next.min === b.min && next.defH === b.defH && next.office === b.office && next.banner === b.banner ? b : next;
       });
       // ResizeObserver도 measure를 부르므로 이전 예약을 지워 재시도 사슬을 하나로 유지(언마운트 뒤 남는 프레임 방지)
       cancelAnimationFrame(frame);
@@ -144,7 +165,10 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
     const d = drag.current;
     if (!d || e.pointerId !== d.pointerId) return;
     d.next = dockHeight(d.h + d.y - e.clientY, minH, maxH);
-    if (dockRef.current) dockRef.current.style.height = `${d.next}px`;
+    if (dockRef.current) {
+      dockRef.current.style.height = `${d.next}px`;
+      dockRef.current.style.setProperty('--dock-extra', `${extraOf(d.next)}px`);
+    }
   };
   const onEnd = (e: PointerEvent): void => {
     const d = drag.current;
@@ -152,9 +176,11 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
     drag.current = null;
     if (dockRef.current) delete dockRef.current.dataset.splitting;
     if (d.next !== Math.round(d.h)) onUi({ ...ui, dockH: d.next });
+    // 저장하지 않으면 다시 그려지지 않으므로 onMove가 직접 쓴 값을 되돌린다(배너가 있으면 초상화 자리가 40px 커진 채 남지 않게)
+    else dockRef.current?.style.setProperty('--dock-extra', `${extraOf(ui.dockH)}px`);
     window.dispatchEvent(new CustomEvent(SPLIT_END_EVENT, { detail: tab.tabId }));
   };
-  // ↑: 키우기, ↓: 줄이기, Home: 기본 높이(저장값을 지워 잰 최소 높이를 따라가게)
+  // ↑: 키우기, ↓: 줄이기, Home: 기본 높이(저장값을 지워 잰 16줄 높이를 따라가게)
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Home') {
       e.preventDefault();
@@ -171,7 +197,7 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
   return (
     <div class="office" ref={rootRef}>
       <div class="office__stage" ref={stageRef} />
-      <div class={`office__dock${collapsed ? ' is-collapsed' : ''}`} ref={dockRef} style={collapsed ? undefined : { height: `${dockH}px` }}>
+      <div class={`office__dock${collapsed ? ' is-collapsed' : ''}`} ref={dockRef} style={collapsed ? undefined : { height: `${dockH}px`, '--dock-extra': `${extraOf(ui.dockH)}px` }}>
         {/* 경계선: 하단 영역 윗변에 걸친 24px 띠(머리줄 오른쪽 접기 버튼은 비움) */}
         {!collapsed && (
           <div class="office__handle" role="separator" tabIndex={0} aria-label={labels.dockHeight} title={labels.dockHeight} aria-orientation="horizontal"

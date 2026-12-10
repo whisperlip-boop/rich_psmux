@@ -11,9 +11,10 @@ import { msg, resolveMsg, tr, type Msg } from '../../shared/i18n';
 import { SESSION_ID_RE } from '../../shared/ids';
 import { appendLeadId, readSessionMeta, removeSessionFiles, sessionFiles, writeSessionMeta } from '../appData';
 import { isShellCommand } from '../auth';
-import { findLeadSessionId, findTeamConfig, readTeamConfig, scanTranscriptTeam, type TranscriptTeam } from '../claudeHome';
+import { findLeadSessionId, findTeamConfig, leadSessionPids, readTeamConfig, scanTranscriptTeam, type TranscriptTeam } from '../claudeHome';
 import { ControlClient, type CommandResult } from '../controlMode/client';
 import { assertSafeToken, inputToCommands, isTypeableLine, literalCommands, splitSubmit, tokensToCommands, xtermDataToTokens } from '../controlMode/quote';
+import { pidOwnAlive } from '../history/running';
 import { errMsg, log } from '../logger';
 import { applyHookRecord, emptyHookState, parseHookLine, type HookRecord, type HookState } from '../teams/hookState';
 import { fallbackLabel, leadNameFromCommand, resolveLabels, teamNameFor, type PaneLabel, type TeamConfig } from '../teams/paneMapper';
@@ -456,8 +457,10 @@ export class TabSession extends EventEmitter {
     // 폴링 값은 최대 2초 늦다: 그 사이 칸에서 프로그램(직접 실행한 claude 등)이 떴으면 그 입력으로 들어가지 않게 지금 다시 확인
     const r = await this.cmd(`display-message -p -t ${lead} '#{pane_current_command}'`);
     const now = r.ok ? (r.lines[0] ?? '').trim() : '';
-    if (!isShellCommand(now, this.opts.shell ?? null)) {
-      log('info', `[${this.session}] lead restart skipped: pane ${lead} runs ${now || 'unknown'}`);
+    const shell = isShellCommand(now, this.opts.shell ?? null);
+    const alive = shell && (await this.leadClaudeAlive());
+    if (!shell || alive) {
+      log('info', `[${this.session}] lead restart skipped: pane ${lead} runs ${now || 'unknown'}${alive ? ', claude alive' : ''}`);
       // 칩은 내린 채 둔다. 확인만 실패했고 칸이 여전히 셸이면 다음 폴링에서 칩이 다시 뜬다
       this.leadSawProgram = true;
       return false;
@@ -472,17 +475,26 @@ export class TabSession extends EventEmitter {
     return ok;
   }
 
-  /** 리드 칸이 살아 있는 채 리드 프로그램만 끝나 셸로 돌아왔는지 갱신한다(프로그램을 본 뒤 셸이면 종료). */
-  private trackLeadExit(): void {
+  /** 리드 칸이 살아 있는 채 리드 프로그램만 끝나 셸로 돌아왔는지 갱신한다(프로그램을 본 뒤 셸이고 리드 칸 Claude Code 프로세스가 없으면 종료). */
+  private async trackLeadExit(): Promise<void> {
     const cmd = this.leadPaneId ? (this.panes.get(this.leadPaneId)?.command ?? '') : '';
     if (!cmd.trim()) return;
     const shell = isShellCommand(cmd, this.opts.shell ?? null);
     if (!shell) this.leadSawProgram = true;
-    const exited = shell && this.leadSawProgram && this.purpose !== 'login';
+    // pane_current_command는 가장 최근 하위 프로세스라 Claude가 hook·도구로 띄운 pwsh도 셸로 보인다
+    const alive = shell && this.leadSawProgram && this.purpose !== 'login' && (await this.leadClaudeAlive());
+    // 기다리는 사이 restartLead가 감시를 새로 했을 수 있어 지금 값으로 다시 판정
+    const exited = shell && this.leadSawProgram && this.purpose !== 'login' && !alive;
     if (exited === this.leadExited) return;
     this.leadExited = exited;
-    log('info', `[${this.session}] lead program ${exited ? 'exited' : 'running'} on ${this.leadPaneId} (${cmd})`);
+    log('info', `[${this.session}] lead program ${exited ? 'exited' : 'running'} on ${this.leadPaneId} (${cmd}${alive ? ', claude alive' : ''})`);
     this.emitState();
+  }
+
+  /** 리드 칸에 등록된 Claude Code(sessions/<pid>.json) 프로세스가 살아 있는지. */
+  private async leadClaudeAlive(): Promise<boolean> {
+    // shortcut: a same-user process that reuses the pid still counts as Claude, confirm image and creation time (as stopProcess does, src/main/index.ts:1254-1272) if that shows up
+    return (await leadSessionPids(this.session, this.leadPaneId)).some(pidOwnAlive);
   }
 
   /** 리드 --settings 파일: hook(승인 대기 감지)과 statusLine(사용량) 중 있는 것만 넣는다. */
@@ -780,7 +792,6 @@ export class TabSession extends EventEmitter {
     }
     const diff = diffPanes(this.panes, list);
     this.panes = new Map(list.filter((p) => !p.dead).map((p) => [p.paneId, p]));
-    this.trackLeadExit();
     for (const id of diff.removed) {
       this.out.drop(id);
       this.desired.delete(id);
@@ -816,6 +827,8 @@ export class TabSession extends EventEmitter {
       this.relabel();
       this.emitState();
     }
+    // 세션 파일 읽기(재시도 120 ms 포함)가 새 칸 캡처를 늦추지 않게 마지막에
+    await this.trackLeadExit();
   }
 
   /**

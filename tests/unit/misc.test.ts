@@ -47,7 +47,7 @@ describe('settings', () => {
 describe('claudeHome has no write API', () => {
   it('imports only read functions from fs', () => {
     const src = readFileSync(join(__dirname, '../../src/main/claudeHome.ts'), 'utf8');
-    const imports = src.split('\n').filter((l) => /^import .* from 'node:fs/.test(l));
+    const imports = src.split(/\r?\n/).filter((l) => /^import .* from 'node:fs/.test(l));
     // 읽기 전용 함수만(스트림 읽기·감시·stat 포함). 쓰기 API는 import도 호출도 없어야 한다
     expect(imports).toEqual([
       "import { createReadStream, watch, type FSWatcher } from 'node:fs';",

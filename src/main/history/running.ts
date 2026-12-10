@@ -52,6 +52,17 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/** 같은 사용자 프로세스로 살아 있는지(EPERM = 다른 사용자·시스템 프로세스가 pid를 재사용한 경우라 false). */
+export function pidOwnAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * sessions/<pid>.json이 끊으려는 대상을 가리키는 파일인지(세션 끊기 직전 재확인).
  *

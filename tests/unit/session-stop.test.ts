@@ -1,10 +1,10 @@
 // 히스토리 ⋮ "세션 끊기…"(실행 중 대화, 출처 3분기) 표시 조건·main 재검증·이름/pid/프로세스 검증, 비활성 "삭제…" 사유 라벨. 작업 중 Enter 미제출 방지.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { inputToCommands, splitSubmit } from '../../src/main/controlMode/quote';
 import { isClaudeImage, isDefinitiveRefusal, judgeKill, judgeOwner, parseProcessInfo, processInfoScript, type ProcessInfo } from '../../src/main/history/procKill';
-import { buildRunning, filterExcluded, isKillablePid, isSafeSessionName, planStop, sessionFileOwns, stopFailMessage, type OpenTabRef, type RunningConversation } from '../../src/main/history/running';
+import { buildRunning, filterExcluded, isKillablePid, isSafeSessionName, pidAlive, pidOwnAlive, planStop, sessionFileOwns, stopFailMessage, type OpenTabRef, type RunningConversation } from '../../src/main/history/running';
 import type { HistoryItemDto, RunningDto, TabStateDto } from '../../src/shared/api';
 import { stopSessionMessage } from '../../src/renderer/components/MenuDialogs';
 import { isFreshTab, itemDot, stopTarget, trashBlockedReason } from '../../src/renderer/history';
@@ -145,6 +145,23 @@ describe('main 세션 끊기 재검증(planStop)', () => {
       { sessionId: 'a', psmuxSession: null, ours: false, pid: 7, inPsmux: true },
       { sessionId: 'b', psmuxSession: null, ours: false, pid: 8, inPsmux: false },
     ]);
+  });
+});
+
+describe('pid 생존: 다른 사용자·시스템 프로세스(EPERM)', () => {
+  it('pidOwnAlive는 EPERM을 살아 있는 Claude로 세지 않는다(pidAlive는 기존대로 true)', () => {
+    const errno = (code: string): Error => Object.assign(new Error(code), { code });
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid: number) => {
+      if (pid === 100) return true;
+      throw errno(pid === 200 ? 'EPERM' : 'ESRCH');
+    });
+    try {
+      expect([100, 200, 300].map(pidOwnAlive)).toEqual([true, false, false]);
+      expect(pidAlive(200)).toBe(true);
+      expect(pidOwnAlive(0)).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
   });
 });
 

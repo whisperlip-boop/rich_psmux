@@ -26,6 +26,11 @@ export interface ActivityEvent {
   to?: string;
   /** 'thinking'·'text': 첫 줄 ≤120, 'userPrompt' ≤500, 'message' ≤4000. */
   text?: string;
+  /**
+   * 'text'만: 같은 text 블록의 끝(다른 발췌처럼 CRLF → LF, 제어 문자 제거, 앞뒤 공백 제거). 8000자를 넘으면 앞을 잘라 '…' + 최대 8000자.
+   * main 보관(다시 보내기)에는 칸마다 가장 새 'text' 이벤트에만 남고, live 묶음은 새 이벤트마다 싣는다. 지원 여부 = typeof tail === 'string'.
+   */
+  tail?: string;
   /** 'todos': ≤30개, subject ≤80. */
   todos?: { subject: string; status: string }[];
 }

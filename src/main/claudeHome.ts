@@ -163,6 +163,18 @@ async function listDir(...segments: string[]): Promise<string[]> {
  */
 export async function findLeadSessionId(session: string, leadPaneId: string | null): Promise<string | null> {
   let best: { sid: string; at: number } | null = null;
+  for (const x of await leadSessionFiles(session, leadPaneId)) if (!best || x.at >= best.at) best = x;
+  return best?.sid ?? null;
+}
+
+/** 리드 칸 Claude Code(cli)의 pid 목록(sessions/<pid>.json 파일 이름 기준). 생존 여부는 호출부가 확인한다. */
+export async function leadSessionPids(session: string, leadPaneId: string | null): Promise<number[]> {
+  return (await leadSessionFiles(session, leadPaneId)).map((x) => x.pid);
+}
+
+/** 리드 칸 tmux 필드와 맞는 cli 세션 파일. */
+async function leadSessionFiles(session: string, leadPaneId: string | null): Promise<{ pid: number; sid: string; at: number }[]> {
+  const out: { pid: number; sid: string; at: number }[] = [];
   for (const f of await listDir('sessions')) {
     if (!/^\d+\.json$/.test(f)) continue;
     const j = (await readJson('sessions', f)) as Record<string, unknown> | null;
@@ -170,9 +182,9 @@ export async function findLeadSessionId(session: string, leadPaneId: string | nu
     // 리드 칸의 환경을 물려받은 SDK 하위 프로세스(예: 메모리 관찰자, entrypoint "sdk-cli")는 리드가 아니다. 필드가 없는 옛 버전은 그대로 받는다
     if (j.entrypoint !== undefined && j.entrypoint !== 'cli') continue;
     const at = typeof j.updatedAt === 'number' ? j.updatedAt : typeof j.startedAt === 'number' ? j.startedAt : 0;
-    if (!best || at >= best.at) best = { sid: j.sessionId, at };
+    out.push({ pid: Number(f.slice(0, -5)), sid: j.sessionId, at });
   }
-  return best?.sid ?? null;
+  return out;
 }
 
 /**

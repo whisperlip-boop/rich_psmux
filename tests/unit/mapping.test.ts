@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { findLeadSessionId, findTeamConfig, readTeamConfig, resolveSafe, scanTranscriptTeam, setClaudeHomeForTest } from '../../src/main/claudeHome';
+import { findLeadSessionId, findTeamConfig, leadSessionPids, readTeamConfig, resolveSafe, scanTranscriptTeam, setClaudeHomeForTest } from '../../src/main/claudeHome';
 import { applyHookRecord, emptyHookState, parseHookLine } from '../../src/main/teams/hookState';
 import { colorFor, hashColor, LEAD_COLOR, leadNameFromCommand, matchesLeadTmux, PALETTE, resolveLabels, sanitizeConfig, teamNameFor, textColorFor } from '../../src/main/teams/paneMapper';
 
@@ -142,6 +142,8 @@ describe('claudeHome (read-only layer)', () => {
     // 리드 칸 환경을 물려받은 SDK 관찰자: 더 최근이어도 리드가 아니다
     writeFileSync(join(dir, 'sessions', '444.json'), JSON.stringify({ sessionId: 'cccc3333-obs', tmux: 'ctd-x-abc123:@1.%1', updatedAt: 99, entrypoint: 'sdk-cli' }));
     writeFileSync(join(dir, 'sessions', '555.json'), JSON.stringify({ sessionId: 'dddd4444-cli', tmux: 'ctd-y-abc123:@1.%1', updatedAt: 1, entrypoint: 'cli' }));
+    // 같은 세션의 다른 칸(%11): '.%1'로 끝나지 않으므로 리드가 아니다
+    writeFileSync(join(dir, 'sessions', '666.json'), JSON.stringify({ sessionId: 'ffff6666-mate', tmux: 'ctd-x-abc123:@2.%11', updatedAt: 100, entrypoint: 'cli' }));
     writeFileSync(join(dir, 'teams', 'session-2bff0bfd', 'config.json'), JSON.stringify(RAW_CONFIG));
     setClaudeHomeForTest(dir);
   });
@@ -166,6 +168,11 @@ describe('claudeHome (read-only layer)', () => {
   it('accepts only CLI sessions as the lead (SDK observers on the lead pane are skipped)', async () => {
     expect(await findLeadSessionId('ctd-x-abc123', '%1')).toBe('2bff0bfd-c982');
     expect(await findLeadSessionId('ctd-y-abc123', '%1')).toBe('dddd4444-cli');
+  });
+  it('lists lead-pane CLI pids only (not other entrypoints, pane %11 or other sessions)', async () => {
+    expect(await leadSessionPids('ctd-x-abc123', '%1')).toEqual([222]);
+    expect(await leadSessionPids('ctd-x-abc123', '%11')).toEqual([666]);
+    expect(await leadSessionPids('ctd-none', '%1')).toEqual([]);
   });
   it('finds the team config under an earlier lead session id after the id changed', async () => {
     expect((await findTeamConfig(['2bff0bfd-c982', 'eeee5555-new']))?.name).toBe('session-2bff0bfd');

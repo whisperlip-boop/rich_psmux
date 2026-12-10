@@ -23,6 +23,7 @@ const DETAIL_MAX = 120;
 const PATH_MAX = 500;
 const PROMPT_MAX = 500;
 const MESSAGE_MAX = 4000;
+const TAIL_MAX = 8000;
 const TODOS_MAX = 30;
 const TODO_SUBJECT_MAX = 80;
 const NAME_MAX = 80;
@@ -42,6 +43,11 @@ function firstLine(v: unknown, n = DETAIL_MAX): string | undefined {
   if (typeof v !== 'string') return undefined;
   const line = v.split(/\r?\n/).find((l) => l.trim());
   return line ? clean(line, n) || undefined : undefined;
+}
+/** 블록 끝 ≤TAIL_MAX자(추가 기능이 차례 끝 질문을 찾는 데 씀). 길면 앞을 자르고 '…', 자른 앞의 짝 잃은 서로게이트는 버린다. */
+function tailOf(s: string): string {
+  const c = clean(s, Infinity);
+  return c.length <= TAIL_MAX ? c : `…${c.slice(-TAIL_MAX).replace(/^[\uDC00-\uDFFF]/, '')}`;
 }
 /** 이름 값(도구·hook 이벤트·알림 종류): 첫 줄, 제어 문자 제거, ≤80자. 비면 undefined. */
 export const nameOf = (v: unknown): string | undefined => firstLine(v, NAME_MAX);
@@ -129,7 +135,7 @@ export function parseTranscriptLine(text: string, ctx: TranscriptCtx, now: numbe
       if (b.type === 'tool_use') out.push(...toolEvents(b, t, ctx));
       else if (b.type === 'thinking' || b.type === 'text') {
         const line = firstLine(b.type === 'thinking' ? b.thinking : b.text);
-        if (line) out.push({ t, src: 'transcript', kind: b.type, text: line });
+        if (line) out.push({ t, src: 'transcript', kind: b.type, text: line, ...(b.type === 'text' ? { tail: tailOf(b.text as string) } : {}) });
       }
     }
     return out;

@@ -1,6 +1,6 @@
 // 탭 하나의 활동 피드: hook 기록(이미 읽은 것) + 대화 기록 꼬리 → ActivityEvent 묶음. 추가 기능이 있을 때만 만든다.
 // 대화 기록은 구독 중(사무실 보기가 보일 때)에만 1초마다 읽는다. ~/.claude는 claudeHome.ts로만 읽기 전용 접근.
-// 로그에는 이벤트 수·칸·크기만 남기고 경로·발췌(detail·text·todos·path)는 남기지 않는다.
+// 로그에는 이벤트 수·칸·크기만 남기고 경로·발췌(detail·text·tail·todos·path)는 남기지 않는다.
 
 import type { ActivityEvent } from '../../shared/activity';
 import { locateTranscript, projectDirName, readProjectRange, statProjectFile } from '../claudeHome';
@@ -153,6 +153,7 @@ export class ActivityFeed {
   private push(evs: ActivityEvent[]): void {
     if (!evs.length) return;
     this.ring.push(...evs);
+    if (evs.some((e) => e.tail !== undefined)) this.keepNewestTails();
     // 들어온 순서가 아니라 시각 순으로 오래된 것부터 버린다(구독 직후 여러 칸 꼬리가 한꺼번에 들어와도 최근 hook이 남게)
     if (this.ring.length > RING_MAX) {
       this.ring.sort((a, b) => a.t - b.t);
@@ -164,6 +165,24 @@ export class ActivityFeed {
     this.liveCount += live.length;
     this.liveBatches++;
     this.deps.send(live.length > RING_MAX ? live.slice(-RING_MAX) : live, false);
+  }
+
+  /**
+   * 보관에서는 칸마다 가장 새(시각, 같으면 나중에 들어온) 이벤트에만 tail을 남긴다(본문 ≤8000자가 칸 수만큼만 메모리에 남게).
+   * 지운 사본으로 바꿔 끼운다: 같은 객체가 이번 live 묶음에도 들어 있어 거기엔 tail이 남아야 한다.
+   */
+  private keepNewestTails(): void {
+    const newest = new Map<string, number>();
+    this.ring.forEach((e, i) => {
+      const j = newest.get(e.pane);
+      if (e.tail !== undefined && (j === undefined || e.t >= this.ring[j].t)) newest.set(e.pane, i);
+    });
+    this.ring.forEach((e, i) => {
+      if (e.tail === undefined || newest.get(e.pane) === i) return;
+      const c = { ...e };
+      delete c.tail;
+      this.ring[i] = c;
+    });
   }
 
   /** 지금 이 탭에 있는 칸의 이벤트만(TMUX_PANE이 이 탭에 없는 칸이거나 이미 닫힌 칸이면 보내지 않음). */

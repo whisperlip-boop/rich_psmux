@@ -48,10 +48,11 @@ export const DEFAULT_TAB_UI: TabUi = {
   mainRatio: { 3: DEFAULT_MAIN_RATIO, 4: DEFAULT_MAIN_RATIO },
 };
 
-/** 사무실 하단 영역 높이 저장값 상한(px)·키보드 1회 이동량·최소로 보장할 터미널 줄 수(Card가 칸을 5줄 아래로 줄이지 않음). */
+/** 사무실 하단 영역 높이 저장값 상한(px)·키보드 1회 이동량·최소로 보장할 터미널 줄 수(Card가 칸을 5줄 아래로 줄이지 않음)·기본 줄 수. */
 export const MAX_DOCK_H = 2000;
 export const DOCK_H_STEP = 16;
 export const DOCK_MIN_ROWS = 5;
+export const DOCK_DEFAULT_ROWS = 16;
 
 /** 저장된 하단 영역 높이 검증: 유한수면 0~MAX_DOCK_H 정수, 아니면 없음(= 기본 높이). */
 export function normalizeDockH(v: unknown): number | undefined {
@@ -59,20 +60,40 @@ export function normalizeDockH(v: unknown): number | undefined {
 }
 
 /**
- * 터미널 DOCK_MIN_ROWS줄이 다 보이는 하단 영역 최소 높이(= 기본 높이). 글꼴·입력 막대·배너에 따라 달라서 그려진 하단 영역에서 잰다.
+ * 터미널 rows줄이 다 보이는 하단 영역 높이(기본 rows = 최소 DOCK_MIN_ROWS, 기본 높이는 DOCK_DEFAULT_ROWS로). 글꼴·입력 막대·배너에 따라
+ * 달라서 그려진 하단 영역에서 잰다.
  *
  * Args:
  *   dockH: 지금 하단 영역 높이(테두리 포함).
  *   termH: 지금 터미널 영역(.card__term) 높이. dockH − termH = 머리줄·여백·카드 입력 막대 등.
  *   cellH: 터미널 한 줄 높이.
+ *   rows: 보일 터미널 줄 수.
  */
-export function dockMinHeight(dockH: number, termH: number, cellH: number): number {
-  return Math.ceil(dockH - termH + DOCK_MIN_ROWS * cellH);
+export function dockMinHeight(dockH: number, termH: number, cellH: number, rows = DOCK_MIN_ROWS): number {
+  return Math.ceil(dockH - termH + rows * cellH);
 }
 
-/** 보일 하단 영역 높이: 저장값(없으면 최소)을 [최소, 최대]로. 최대가 최소보다 작으면 최소(무대가 조금 줄어듦). */
-export function dockHeight(stored: number | undefined, min: number, max: number): number {
-  return Math.round(Math.max(min, Math.min(stored ?? min, max, MAX_DOCK_H)));
+/** 보일 하단 영역 높이: 저장값(없으면 기본 def, 생략하면 최소)을 [최소, 최대]로. 최대가 최소보다 작으면 최소(무대가 조금 줄어듦). */
+export function dockHeight(stored: number | undefined, min: number, max: number, def = min): number {
+  return Math.round(Math.max(min, Math.min(stored ?? def, max, MAX_DOCK_H)));
+}
+
+/**
+ * 배너 때문에 하단 영역이 늘어난 높이(= 지금 높이 − 배너가 없을 때 높이). 초상화 자리는 이만큼 빼서 배너가 잠깐 떠도 크기가 그대로다.
+ * 최소·기본 높이에 걸려 있으면 배너 높이, 사용자가 더 키워 둔 높이면 터미널이 배너를 흡수해 0.
+ *
+ * Args:
+ *   stored: 저장된 하단 영역 높이(없으면 기본).
+ *   min: 잰 최소 높이(배너 포함).
+ *   def: 잰 기본 높이(배너 포함).
+ *   banner: 배너가 카드에 더한 높이(여백 포함).
+ *   max: 최대 높이(사무실 높이 − 무대 최소 높이).
+ *
+ * Returns:
+ *   0 이상의 정수 px.
+ */
+export function dockExtra(stored: number | undefined, min: number, def: number, banner: number, max: number): number {
+  return dockHeight(stored, min, max, def) - dockHeight(stored, min - banner, max, def - banner);
 }
 
 /** 이 탭을 사무실로 그리는지: 추가 기능이 준비됐고, 저장된 보기가 사무실이고, 로그인 탭이 아님. */

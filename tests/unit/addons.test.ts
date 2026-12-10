@@ -1,6 +1,6 @@
 // 추가 기능 슬롯: manifest 검증·폴더 탐색, rpaddon:// 경로 처리(허용 목록·경로 이탈), 등록 값·문구 검증, 탭 보기 상태 저장.
 
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,7 @@ import { addonDto, addonFilePath, fileInside, loadAddon, serveAddon, validateMan
 import { ADDON_API_VERSION } from '../../src/shared/addonApi';
 import type { AddonDto } from '../../src/shared/api';
 import { isAddonDef, LABELS_EN, LOAD_SAFETY_TIMEOUT_MS, loadAddonScript, resolveLabels } from '../../src/renderer/addonHost';
-import { DEFAULT_TAB_UI, DOCK_MIN_ROWS, dockHeight, dockMinHeight, dockTarget, MAX_DOCK_H, normalizeDockH, officeShown } from '../../src/renderer/layout';
+import { DEFAULT_TAB_UI, DOCK_DEFAULT_ROWS, DOCK_MIN_ROWS, dockExtra, dockHeight, dockMinHeight, dockTarget, MAX_DOCK_H, normalizeDockH, officeShown } from '../../src/renderer/layout';
 import { normalizeSavedTabUi, toSavedTabUi } from '../../src/renderer/tabs';
 
 const tmp = mkdtempSync(join(tmpdir(), 'ctd-addons-'));
@@ -322,6 +322,14 @@ describe('office view state (per tab)', () => {
     expect(dockMinHeight(168, 106, 15.6)).toBe(140);
     expect(dockMinHeight(300, 186, 15.61)).toBe(193);
   });
+  it('dock default = the same formula with 16 rows, measured from the same dock', () => {
+    expect(DOCK_DEFAULT_ROWS).toBe(16);
+    // same font-13 fixture: chrome 114 + 16 x 15.6 = 363.6
+    expect(dockMinHeight(168, 54, 15.6, DOCK_DEFAULT_ROWS)).toBe(364);
+    // a banner (+40 chrome) raises min and default alike
+    expect(dockMinHeight(208, 54, 15.6, DOCK_DEFAULT_ROWS) - dockMinHeight(168, 54, 15.6, DOCK_DEFAULT_ROWS)).toBe(40);
+    expect(dockMinHeight(208, 54, 15.6) - dockMinHeight(168, 54, 15.6)).toBe(40);
+  });
   it('dock height: stored value clamped to [min, max], min wins when max < min, default = min', () => {
     expect(dockHeight(undefined, 192, 216)).toBe(192);
     expect(dockHeight(200, 192, 216)).toBe(200);
@@ -337,6 +345,55 @@ describe('office view state (per tab)', () => {
     expect(dockHeight(1500, 240, 900 - 388)).toBe(512);
     expect(dockHeight(100, 240, 512)).toBe(240);
     expect(dockHeight(undefined, 240, Number.POSITIVE_INFINITY)).toBe(240);
+    // pre-measure default DOCK_FIRST_DEF_H 400: clamped by the office max like the real one, the 240 floor still wins
+    expect(dockHeight(undefined, 240, Number.POSITIVE_INFINITY, 400)).toBe(400);
+    expect(dockHeight(undefined, 240, 900 - 388, 400)).toBe(400);
+    expect(dockHeight(undefined, 240, 600 - 388, 400)).toBe(240);
+    expect(dockHeight(undefined, 240, 700 - 388, 400)).toBe(312);
+    expect(dockHeight(1500, 240, 900 - 388, 400)).toBe(512);
+  });
+  it('dock height with a default: no stored value -> def clamped to [min, max], stored wins, max < min -> min', () => {
+    expect(dockHeight(undefined, 192, 1000, 400)).toBe(400);
+    expect(dockHeight(undefined, 192, 300, 400)).toBe(300);
+    expect(dockHeight(undefined, 192, 150, 400)).toBe(192);
+    expect(dockHeight(250, 192, 1000, 400)).toBe(250);
+    expect(dockHeight(100, 192, 1000, 400)).toBe(192);
+    expect(dockHeight(undefined, 192, 1000, 100)).toBe(192);
+  });
+  it('dockExtra: what the banners add to the dock (the portrait slot leaves it out)', () => {
+    // at the minimum (min 192 + banner 40): the whole banner
+    expect(dockExtra(undefined, 232, 232, 40, 600)).toBe(40);
+    // at the default (400 + 40)
+    expect(dockExtra(undefined, 232, 440, 40, 1000)).toBe(40);
+    // dragged taller than the dock with the banner: the terminal absorbs it
+    expect(dockExtra(272, 232, 232, 40, 600)).toBe(0);
+    expect(dockExtra(500, 232, 440, 40, 1000)).toBe(0);
+    // dragged between min without and with the banner: only the part above the stored height
+    expect(dockExtra(200, 232, 232, 40, 600)).toBe(32);
+    // clamped by max on both sides
+    expect(dockExtra(undefined, 232, 440, 40, 380)).toBe(0);
+    // max below the minimum: min wins on both sides, so still the banner
+    expect(dockExtra(undefined, 232, 232, 40, 150)).toBe(40);
+    // no banner
+    expect(dockExtra(undefined, 192, 400, 0, 1000)).toBe(0);
+    expect(dockExtra(300, 192, 192, 0, 600)).toBe(0);
+    // two banners
+    expect(dockExtra(undefined, 272, 272, 80, 600)).toBe(80);
+  });
+  it('OfficeView hands the portrait host only after the dock is measured and leaves banners out of the slot (no DOM env: source pin)', () => {
+    const src = readFileSync(join(__dirname, '../../src/renderer/components/OfficeView.tsx'), 'utf8');
+    expect(src).toMatch(/setPortraitHost\(collapsed \|\| !measured \? null : portraitRef\.current\);[\s\S]{0,80}\}, \[collapsed, measured\]\);/);
+    expect(src).toMatch(/const measured = box\.min !== null;/);
+    expect(src).toMatch(/'--dock-extra': `\$\{extraOf\(ui\.dockH\)\}px`/);
+    expect(src).toMatch(/dockExtra\(stored, box\.min, box\.defH, box\.banner, maxH\)/);
+    // a drag that saves nothing does not re-render: onEnd restores the value onMove wrote
+    expect(src).toMatch(/if \(d\.next !== Math\.round\(d\.h\)\) onUi\(\{ \.\.\.ui, dockH: d\.next \}\);\r?\n(\s*\/\/[^\r\n]*\r?\n)?\s*else dockRef\.current\?\.style\.setProperty\('--dock-extra', `\$\{extraOf\(ui\.dockH\)\}px`\);/);
+    // D1: 16-row default, pre-measure floor 240 and default 400
+    expect(src).toMatch(/const dockH = dockHeight\(ui\.dockH, box\.min \?\? DOCK_FIRST_H, maxH, box\.defH \?\? DOCK_FIRST_DEF_H\);/);
+    expect(src).toMatch(/const DOCK_FIRST_H = 240;/);
+    expect(src).toMatch(/const DOCK_FIRST_DEF_H = 400;/);
+    const css = readFileSync(join(__dirname, '../../src/renderer/styles.css'), 'utf8');
+    expect(css).toMatch(/\.office__portrait \{[^}]*align-self: flex-start;[^}]*height: calc\(100% - var\(--dock-extra, 0px\)\);/);
   });
   it('shows the office only with a ready add-on, office view and a non-login tab', () => {
     const office = { ...DEFAULT_TAB_UI, view: 'office' as const };

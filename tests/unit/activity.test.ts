@@ -18,6 +18,18 @@ import { ActivityHub } from '../../src/renderer/addonHost';
 import type { ActivityEvent } from '../../src/shared/activity';
 
 vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+/** readFail가 있으면 대화 기록을 끝까지 읽은 뒤 그 오류를 던진다(읽기 실패 경로의 로그 검사용). */
+const io = vi.hoisted(() => ({ readFail: null as Error | null }));
+vi.mock('../../src/main/claudeHome', async (orig) => {
+  const m = await orig<typeof import('../../src/main/claudeHome')>();
+  return {
+    ...m,
+    readProjectRange: async (...a: Parameters<typeof m.readProjectRange>): Promise<void> => {
+      await m.readProjectRange(...a);
+      if (io.readFail) throw io.readFail;
+    },
+  };
+});
 
 const tmp = mkdtempSync(join(tmpdir(), 'ctd-activity-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -87,7 +99,7 @@ describe('대화 기록 해석', () => {
       { type: 'thinking', thinking: '', signature: 's' },
       { type: 'text', text: '\n\nFirst line\nsecond' },
     ]), ctx(), T);
-    expect(evs.filter((e) => e.kind !== 'usage')).toEqual([{ t: T, src: 'transcript', kind: 'text', text: 'First line' }]);
+    expect(evs.filter((e) => e.kind !== 'usage')).toEqual([{ t: T, src: 'transcript', kind: 'text', text: 'First line', tail: 'First line\nsecond' }]);
     const th = parseTranscriptLine(asst('m2', [{ type: 'thinking', thinking: 'Plan A\nmore' }]), ctx(), T);
     expect(th.filter((e) => e.kind === 'thinking')).toEqual([{ t: T, src: 'transcript', kind: 'thinking', text: 'Plan A' }]);
   });
@@ -160,6 +172,31 @@ describe('대화 기록 해석', () => {
     expect(text('a\u2028b\u2029c\u009b')).toBe('abc');
     expect(text(`${'x'.repeat(499)}😀`)).toBe('x'.repeat(499));
   });
+
+  it("text의 tail: 8000자까지는 정리한 블록 전체, 넘으면 '…' + 끝 8000자(서로게이트를 쪼개지 않음), 다른 종류에는 없다", () => {
+    const tail = (s: string): string | undefined => parseTranscriptLine(asst('m1', [{ type: 'text', text: s }]), ctx(), T).find((e) => e.kind === 'text')?.tail;
+    expect(tail('  Pick one:\r\n- a\u001b\r- b\u2028?\n\n')).toBe('Pick one:\n- a\n- b?');
+    const exact = `${'q'.repeat(7999)}?`;
+    expect(tail(exact)).toBe(exact);
+    const long = `${'h'.repeat(3000)}${'e'.repeat(7999)}?`;
+    expect(tail(long)).toBe(`…${'e'.repeat(7999)}?`);
+    // 자른 자리가 서로게이트 쌍 가운데면 짝 잃은 low 서로게이트를 버린다
+    const pair = tail(`${'x'.repeat(10)}😀${'b'.repeat(7999)}`) ?? '';
+    expect(pair).toBe(`…${'b'.repeat(7999)}`);
+    expect(/^…[\uDC00-\uDFFF]/.test(pair)).toBe(false);
+    // 첫 줄 발췌(120자)는 그대로
+    const ev = parseTranscriptLine(asst('m1', [{ type: 'text', text: `${'w'.repeat(300)}\nend?` }]), ctx(), T).find((e) => e.kind === 'text');
+    expect(ev?.text).toBe('w'.repeat(120));
+    expect(ev?.tail).toBe(`${'w'.repeat(300)}\nend?`);
+    const all = parseTranscriptLine(asst('m2', [
+      { type: 'thinking', thinking: 'Plan?' },
+      { type: 'tool_use', id: 'toolu_1', name: 'SendMessage', input: { to: 'qa', message: 'Ready?' } },
+      { type: 'text', text: '   ' },
+    ]), ctx(), T);
+    expect(all.map((e) => e.kind)).toEqual(['usage', 'thinking', 'toolUse', 'message']);
+    expect(all.some((e) => 'tail' in e)).toBe(false);
+    expect(parseTranscriptLine(user('Why?'), ctx(), T).some((e) => 'tail' in e)).toBe(false);
+  });
 });
 
 describe('hook 기록 → 이벤트', () => {
@@ -169,10 +206,10 @@ describe('hook 기록 → 이벤트', () => {
   });
 
   it('이름 값은 80자·제어 문자 제거, 이벤트 이름이 비면 버린다', () => {
-    const ev = hookEvent({ t: T, event: `PreTool${'e'.repeat(100000)}`, notificationType: 'x'.repeat(500), toolName: `B ${'b'.repeat(10000)}` }, '%1', T);
+    const ev = hookEvent({ t: T, event: `Pre\u001bTool${'e'.repeat(100000)}`, notificationType: 'x'.repeat(500), toolName: `B\u2028${'b'.repeat(10000)}` }, '%1', T);
     expect(ev?.kind).toBe(`PreTool${'e'.repeat(73)}:${'x'.repeat(80)}`);
     expect(ev?.tool).toBe(`B${'b'.repeat(79)}`);
-    expect(hookEvent({ t: T, event: '' }, '%1', T)).toBeNull();
+    expect(hookEvent({ t: T, event: '\u0007' }, '%1', T)).toBeNull();
   });
 
   it('시각이 2020년 이전·1일 넘게 미래·틀린 값이면 버린다(hook·대화 기록 모두)', () => {
@@ -446,6 +483,52 @@ describe('ActivityFeed', () => {
     expect(evs).toHaveLength(RING_MAX);
     expect(evs[evs.length - 1]).toMatchObject({ kind: 'PermissionRequest', pane: '%2' });
     for (let p = 1; p <= 3; p++) expect(evs.some((e) => e.text === `p${p}-249`)).toBe(true);
+    feed.dispose();
+  });
+
+  it('tail은 보관·replay에서 칸마다 가장 새 text 하나에만, live 묶음은 새 text마다 싣고, 읽기 실패를 포함해 로그에는 남기지 않는다', async () => {
+    const logs: string[] = [];
+    const { feed, sent, st, sidFile } = setup('f9', { logger: (_l, msg) => logs.push(msg) });
+    st.panes = ['%1', '%2'];
+    const say = (id: string, text: string, dt: number): string =>
+      line({ type: 'assistant', timestamp: new Date(T + dt).toISOString(), message: { id, role: 'assistant', content: [{ type: 'text', text }] } });
+    const f1 = sidFile(1);
+    const f2 = sidFile(2);
+    writeFileSync(f1.file, `${say('a1', 'one?', 1)}\n${say('a2', 'two?', 2)}\n`);
+    writeFileSync(f2.file, `${say('b1', 'other?', 1)}\n`);
+    feed.onHooks([{ rec: { t: T, event: 'SessionStart', sid: f1.sid }, pane: '%1' }, { rec: { t: T, event: 'SessionStart', sid: f2.sid }, pane: '%2' }]);
+    feed.subscribe(true);
+    await sentN(sent, 1);
+    const tails = (evs: ActivityEvent[]): [string, string | undefined][] => evs.filter((e) => e.kind === 'text').map((e) => [e.pane, e.tail]);
+    expect(tails(sent[0].evs)).toEqual([['%1', undefined], ['%2', 'other?'], ['%1', 'two?']]);
+    expect(sent[0].evs.find((e) => e.text === 'one?')).not.toHaveProperty('tail');
+    // live: 한 번에 읽은 새 text는 모두 tail을 싣는다(보관에서 지워도 보낸 묶음은 그대로). 256KB 넘는 text 줄은 오늘처럼 건너뛴다(오류 없음)
+    appendFileSync(f1.file, `${say('a0', `big ${'z'.repeat(300 * 1024)}`, 3)}\n${say('a3', 'three?', 4)}\n${say('a4', 'four?', 5)}\n`);
+    await feed.tick();
+    await sentN(sent, 2);
+    expect(tails(sent[1].evs)).toEqual([['%1', 'three?'], ['%1', 'four?']]);
+    // 늦게 들어온 더 오래된 text는 최신 tail을 밀어내지 않는다
+    appendFileSync(f1.file, `${say('a5', 'late?', 0)}\n`);
+    await feed.tick();
+    await sentN(sent, 3);
+    // 읽기 실패: 오류 메시지에 경로·본문이 있어도 로그에는 코드만. 실패 전에 해석한 이벤트는 보관된다
+    appendFileSync(f1.file, `${say('a6', 'five?', 6)}\n`);
+    io.readFail = Object.assign(new Error(`EIO: read ${f1.file} five? four?`), { code: 'EIO' });
+    try {
+      await feed.tick();
+    } finally {
+      io.readFail = null;
+    }
+    await sentN(sent, 4);
+    expect(tails(sent[3].evs)).toEqual([['%1', 'five?']]);
+    expect(logs).toContain('[s] activity transcript read failed for %1: EIO');
+    feed.subscribe(true);
+    await sentN(sent, 5);
+    const replay = sent[4].evs.filter((e) => e.tail !== undefined);
+    expect(replay.map((e) => [e.pane, e.tail])).toEqual([['%2', 'other?'], ['%1', 'five?']]);
+    expect(sent[1].evs.map((e) => e.tail)).toEqual(['three?', 'four?']);
+    expect(logs.length).toBeGreaterThan(2);
+    for (const m of logs) expect(m).not.toMatch(/one\?|two\?|three\?|four\?|five\?|other\?|late\?|zzz|\.jsonl/);
     feed.dispose();
   });
 

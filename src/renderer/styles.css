@@ -312,7 +312,8 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .office__handle:hover::after, .office__handle:focus-visible::after, [data-splitting] > .office__handle::after { opacity: 1; }
 .office__handle:focus-visible { outline: none; }
 .office__dock-body { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 0 8px 8px; }
-.office__portrait { flex: none; width: 112px; min-height: 0; overflow: hidden; }
+/* 배너가 더한 높이(--dock-extra)는 빼서 배너가 떠도 초상화 배율이 그대로 */
+.office__portrait { flex: none; align-self: flex-start; width: 112px; height: calc(100% - var(--dock-extra, 0px)); min-height: 0; overflow: hidden; }
 .office__portrait:empty { display: none; }
 .office__dock-body > .card { flex: 1 1 auto; }
 
