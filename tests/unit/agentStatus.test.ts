@@ -41,6 +41,14 @@ describe('agentStatus fold', () => {
     fold([ev(101, 'transcript', 'userPrompt'), ev(109, 'transcript', 'toolUse', { tool: 'Bash', toolUseId: 'a' })], m);
     expect(status(m).tool).toBeNull();
   });
+  it('a subagent tool that arrives after the lead Stop does not show on the lead card', () => {
+    const m = fold([ev(100, 'hook', 'Stop'), ev(110, 'hook', 'PreToolUse', { tool: 'Bash', toolUseId: 's', sub: true })]);
+    expect(status(m).tool).toBeNull();
+  });
+  it('a late-read older turn start does not wake the lead after its Stop', () => {
+    const m = fold([ev(100, 'hook', 'Stop'), ev(50, 'transcript', 'userPrompt'), ev(110, 'hook', 'PreToolUse', { tool: 'Bash', toolUseId: 's', sub: true })]);
+    expect(status(m).tool).toBeNull();
+  });
   it('replay resets the pane map', () => {
     const m = fold([ev(100, 'hook', 'PreToolUse', { tool: 'Bash', toolUseId: 'a' }), ev(100, 'transcript', 'text', { text: 'old' })]);
     foldActivity(m, [ev(300, 'transcript', 'text', { text: 'new' })], true);

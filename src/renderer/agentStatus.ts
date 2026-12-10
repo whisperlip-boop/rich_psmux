@@ -24,6 +24,8 @@ export interface PaneActivity {
   turnAt: number | null;
   /** 최근 차례 끝(이 시각 이전에 열린 도구는 닫힌 것으로 본다). */
   endAt: number;
+  /** 리드가 차례 끝(Stop 등) 뒤 쉬는 중(새 차례 시작이나 리드의 PreToolUse가 오면 false). */
+  rest: boolean;
   /** 최근 활동 한 줄과 그 시각. */
   last: { line: string; t: number } | null;
 }
@@ -50,7 +52,7 @@ const toolLine = (tool: string, detail: string | undefined): string => (detail ?
 
 function paneOf(map: ActivityMap, pane: string): PaneActivity {
   let a = map.get(pane);
-  if (!a) map.set(pane, (a = { open: new Map(), closed: new Set(), turnAt: null, endAt: Number.NEGATIVE_INFINITY, last: null }));
+  if (!a) map.set(pane, (a = { open: new Map(), closed: new Set(), turnAt: null, endAt: Number.NEGATIVE_INFINITY, rest: false, last: null }));
   return a;
 }
 
@@ -80,7 +82,9 @@ export function foldActivity(map: ActivityMap, evs: readonly ActivityEvent[], re
       const tool = typeof e.tool === 'string' ? e.tool : '';
       const detail = typeof e.detail === 'string' && e.detail ? e.detail : undefined;
       if (e.kind === 'toolUse' && tool) setLast(a, toolLine(tool, detail), e.t);
-      if (!id || !tool || a.closed.has(id) || e.t <= a.endAt) continue;
+      if (e.kind === 'PreToolUse' && e.sub !== true) a.rest = false;
+      // 리드가 Stop한 뒤 늦게 오는 서브에이전트 도구는 리드 카드에 열지 않는다(add-on이 sub를 채울 때만 동작)
+      if (!id || !tool || a.closed.has(id) || e.t <= a.endAt || (e.sub === true && a.rest)) continue;
       const prev = a.open.get(id);
       // hook과 대화 기록이 같은 도구를 따로 연다: 이른 시각을 지키고 인자(대화 기록에만 있음)를 채운다
       a.open.set(id, { tool, detail: detail ?? prev?.detail, t: prev ? Math.min(prev.t, e.t) : e.t });
@@ -89,6 +93,7 @@ export function foldActivity(map: ActivityMap, evs: readonly ActivityEvent[], re
       a.open.delete(id);
       a.closed.add(id);
     } else if (TURN_END.has(e.kind)) {
+      if (e.t >= a.endAt) a.rest = !TURN_START.has(e.kind); // 늦게 읽힌 옛 이벤트는 쉬는 상태를 바꾸지 않는다(endAt 갱신 전에 비교)
       if (e.t > a.endAt) a.endAt = e.t;
       for (const [k, o] of a.open) if (o.t <= e.t) a.open.delete(k);
       // 차례 시작은 대화 기록에서 늦게 읽힐 수 있어(hook이 이미 닫은 도구가 뒤따라 옴) 닫힌 id를 차례 끝(Stop 등)에만 비운다
