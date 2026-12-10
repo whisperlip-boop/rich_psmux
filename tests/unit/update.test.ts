@@ -232,25 +232,35 @@ describe('캐시 검증', () => {
 describe('PowerShell 7 MSIX 등록 대기(pending)', () => {
   const avail = { installed: '7.7.0.0', latest: '7.7.1.0', status: 'available' as const };
   const names = ['Microsoft.PowerShell_2026.1204.1957.0_neutral_~_8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe'];
+  const PUB = '8wekyb3d8bbwe';
+  // 정확한 폴더 이름만 "있다"고 답하는 존재 확인(Windows fs처럼 대소문자 무시)
+  const has = (list: readonly string[]) => (f: string): boolean => list.some((n) => n.toLowerCase() === f.toLowerCase());
 
   it('설치·최신 버전 폴더가 모두 있으면 pending, 최신 폴더가 없거나 최신 폴더만 있으면(MSI + 다른 사용자의 MSIX) 그대로', () => {
-    expect(stagedPending(avail, names, PWSH)).toEqual({ ...avail, status: 'pending' });
-    expect(stagedPending(avail, names.slice(0, 2), PWSH)).toEqual(avail);
-    expect(stagedPending(avail, [names[0], names[2]], PWSH)).toEqual(avail);
+    expect(stagedPending(avail, has(names), PWSH, PUB)).toEqual({ ...avail, status: 'pending' });
+    expect(stagedPending(avail, has(names.slice(0, 2)), PWSH, PUB)).toEqual(avail);
+    expect(stagedPending(avail, has([names[0], names[2]]), PWSH, PUB)).toEqual(avail);
   });
 
-  it('3마디 버전은 4마디로 맞춘다, 대소문자 무시, 다른 패키지·버전 접두는 맞지 않음', () => {
+  it('목록(readdir)을 못 읽어도 정확한 폴더가 있으면 pending: 확인하는 이름은 x64·arm64·x86 폴더뿐', () => {
+    const asked: string[] = [];
+    const exists = (f: string): boolean => { asked.push(f); return has(names)(f); };
+    expect(stagedPending(avail, exists, PWSH, PUB).status).toBe('pending');
+    expect(asked.every((f) => /^Microsoft\.PowerShell_7\.7\.[01]\.0_(x64|arm64|x86)__8wekyb3d8bbwe$/.test(f))).toBe(true);
+  });
+
+  it('3마디 버전은 4마디로 맞춘다, 대소문자 무시, 다른 패키지·버전은 맞지 않음', () => {
     const old = 'Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe';
-    expect(stagedPending({ installed: '7.7.0', latest: '7.7.1', status: 'available' }, names, PWSH).status).toBe('pending');
-    expect(stagedPending(avail, ['microsoft.powershell_7.7.0.0_arm64__8wekyb3d8bbwe', 'microsoft.powershell_7.7.1.0_arm64__8wekyb3d8bbwe'], PWSH).status).toBe('pending');
-    expect(stagedPending(avail, [old, 'Microsoft.PowerShellPreview_7.7.1.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell-LTS_7.7.1.0_x64__x', 'Microsoft.PowerShell_7.7.1.01_x64__x'], PWSH).status).toBe('available');
-    expect(stagedPending({ ...avail, latest: '7.7.1.0-rc1' }, [old, 'Microsoft.PowerShell_7.7.1.0_x64__x'], PWSH).status).toBe('available');
+    expect(stagedPending({ installed: '7.7.0', latest: '7.7.1', status: 'available' }, has(names), PWSH, PUB).status).toBe('pending');
+    expect(stagedPending(avail, has(['microsoft.powershell_7.7.0.0_arm64__8wekyb3d8bbwe', 'microsoft.powershell_7.7.1.0_arm64__8wekyb3d8bbwe']), PWSH, PUB).status).toBe('pending');
+    expect(stagedPending(avail, has([old, 'Microsoft.PowerShellPreview_7.7.1.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.01_x64__8wekyb3d8bbwe']), PWSH, PUB).status).toBe('available');
+    expect(stagedPending({ ...avail, latest: '7.7.1.0-rc1' }, has([old, 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe']), PWSH, PUB).status).toBe('available');
   });
 
-  it('목록을 못 읽었거나(null) 업데이트 가능이 아니면 그대로', () => {
-    expect(stagedPending(avail, null, PWSH)).toBe(avail);
+  it('확인 불가(false)이거나 업데이트 가능이 아니면 그대로', () => {
+    expect(stagedPending(avail, () => false, PWSH, PUB)).toBe(avail);
     const latest = { installed: '7.7.1.0', latest: '7.7.1.0', status: 'latest' as const };
-    expect(stagedPending(latest, names, PWSH)).toBe(latest);
+    expect(stagedPending(latest, has(names), PWSH, PUB)).toBe(latest);
   });
 });
 
@@ -501,19 +511,95 @@ X ${id} ${rest}
     });
     const svc = service(async () => true, {
       resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }),
-      listWindowsApps: () => ['Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe'],
+      windowsAppsExists: (f) => ['Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe'].includes(f),
     });
     const st = await svc.check();
     expect(st.rows.find((r) => r.id === 'pwsh')).toMatchObject({ status: 'pending', installed: '7.7.0.0', latest: '7.7.1.0' });
     await expect(svc.start(['pwsh'])).resolves.toEqual({ ok: false, error: 'invalid' });
   });
 
-  it('PowerShell 7: 폴더 목록을 못 읽으면 지금처럼 업데이트 가능', async () => {
+  it('PowerShell 7: 폴더를 확인할 수 없으면 지금처럼 업데이트 가능', async () => {
     const execWinget = async () => ({ code: 0, out: winRow(PWSH, '7.7.0.0 7.7.1.0 winget'), timedOut: false });
     const svc = service(async () => true, {
-      resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }), listWindowsApps: () => null,
+      resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }), windowsAppsExists: () => false,
     });
     expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('available');
+  });
+
+  describe('PowerShell 7: 실행 직후 재확인(단계 성공 + 설치 버전 그대로 → pending)', () => {
+    const winRowOf = (inst: string, avail: string): string => `Name Id Version Available Source\n----\nX ${PWSH} ${inst} ${avail} winget`;
+    /** 캐시의 pwsh 설치 버전은 7.7.0.0. finish(실행 종료)를 직접 불러 재확인까지 돌린다(단계 실행은 실제 프로세스라 주입 불가). */
+    function pwshService(rowOf: () => string): UpdateService {
+      const execWinget = async () => ({ code: 0, out: rowOf(), timedOut: false });
+      const svc = service(async () => true, {
+        resolveWinget: async () => 'C:\\fake\\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }), windowsAppsExists: () => false,
+      });
+      (svc as unknown as { rows: { id: string; installed: string }[] }).rows.find((r) => r.id === 'pwsh')!.installed = '7.7.0.0';
+      return svc;
+    }
+    const finishWith = async (svc: UpdateService, status: 'ok' | 'failed'): Promise<void> => {
+      (svc as unknown as { finish: (r: unknown) => void }).finish({ status: 'done', steps: [{ id: 'pwsh', status }], ok: status === 'ok' ? 1 : 0, fail: status === 'ok' ? 0 : 1 });
+      await vi.waitFor(() => expect(svc.state().checking).toBe(false));
+    };
+    const pwshRow = (svc: UpdateService) => svc.state().rows.find((r) => r.id === 'pwsh');
+
+    it('단계 성공 + 설치 버전 그대로 + 업데이트 가능 → pending, 같은 프로세스의 수동 재확인도 pending 유지', async () => {
+      const svc = pwshService(() => winRowOf('7.7.0.0', '7.7.1.0'));
+      await finishWith(svc, 'ok');
+      expect(pwshRow(svc)).toMatchObject({ status: 'pending', installed: '7.7.0.0', latest: '7.7.1.0' });
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('pending');
+    });
+
+    it('단계 성공 + 설치 버전이 바뀜 → 최신, 이후 같은 버전이 다시 업데이트 가능이어도 표식은 없다', async () => {
+      let row = winRowOf('7.7.1.0', '');
+      const svc = pwshService(() => row);
+      row = `Name Id Version Source\n----\nX ${PWSH} 7.7.1.0 winget`;
+      await finishWith(svc, 'ok');
+      expect(pwshRow(svc)).toMatchObject({ status: 'latest', installed: '7.7.1.0' });
+      row = winRowOf('7.7.1.0', '7.7.2.0');
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('available');
+    });
+
+    it('단계 실패 + 설치 버전 그대로 → 업데이트 가능 그대로', async () => {
+      const svc = pwshService(() => winRowOf('7.7.0.0', '7.7.1.0'));
+      await finishWith(svc, 'failed');
+      expect(pwshRow(svc)?.status).toBe('available');
+    });
+
+    it('pwsh 단계가 없는 실행은 표식을 건드리지 않는다', async () => {
+      const svc = pwshService(() => winRowOf('7.7.0.0', '7.7.1.0'));
+      await finishWith(svc, 'ok');
+      (svc as unknown as { finish: (r: unknown) => void }).finish({ status: 'done', steps: [{ id: 'claude', status: 'ok' }], ok: 1, fail: 0 });
+      await vi.waitFor(() => expect(svc.state().checking).toBe(false));
+      expect(pwshRow(svc)?.status).toBe('pending');
+    });
+
+    it('표식이 있을 때 확인이 실패해도 유지: 다음 확인이 같은 버전의 업데이트 가능이면 pending', async () => {
+      let out = winRowOf('7.7.0.0', '7.7.1.0');
+      let code = 0;
+      const execWinget = async () => ({ code, out, timedOut: false });
+      const svc = service(async () => true, {
+        resolveWinget: async () => 'C:\\fake\\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }), windowsAppsExists: () => false,
+      });
+      (svc as unknown as { rows: { id: string; installed: string }[] }).rows.find((r) => r.id === 'pwsh')!.installed = '7.7.0.0';
+      await finishWith(svc, 'ok');
+      code = 1;
+      out = '';
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('failed');
+      code = 0;
+      out = winRowOf('7.7.0.0', '7.7.1.0');
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('pending');
+    });
+
+    it('pending 뒤 설치 버전이 바뀌면 표식을 버린다', async () => {
+      let row = winRowOf('7.7.0.0', '7.7.1.0');
+      const svc = pwshService(() => row);
+      await finishWith(svc, 'ok');
+      row = `Name Id Version Source\n----\nX ${PWSH} 7.7.1.0 winget`;
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('latest');
+      row = winRowOf('7.7.1.0', '7.7.2.0');
+      expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('available');
+    });
   });
 
   it('Pixel 추가 기능: 설치돼 있으면 app 다음 행(manifest 이름·버전, v 태그 비교), 제거되면 다음 확인에서 행이 없다', async () => {

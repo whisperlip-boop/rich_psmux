@@ -3,7 +3,7 @@
 // 실행은 셸·psmux를 거치지 않는 직접 자식 프로세스(winget.exe·claude). psmux·pwsh는 교체 대상이라 그 안에서 돌리면 안 된다.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { accessSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { UpdateFailReason, UpdateItemId, UpdateReleaseId, UpdateRowDto, UpdateRunDto, UpdateStartDto, UpdateStateDto, UpdateStepId } from '../../shared/api';
@@ -52,6 +52,8 @@ const MAX_BODY_CHARS = 2 * 1024 * 1024;
 const WINGET_ID: Record<'pwsh' | 'psmux', string> = { pwsh: 'Microsoft.PowerShell', psmux: 'marlocarlo.psmux' };
 /** PowerShell 7 MSIX 패키지 이름(WindowsApps 폴더 이름 앞부분). */
 const PWSH_MSIX = 'Microsoft.PowerShell';
+/** PowerShell 7 MSIX 게시자 ID(폴더 이름 끝부분, Microsoft 고정값). */
+const PWSH_MSIX_PUBLISHER = '8wekyb3d8bbwe';
 /** winget 공통 인자: 대화형 입력 금지 + 원본 약관 자동 동의(첫 실행 때 묻는 창 대신). */
 const WINGET_COMMON = ['--exact', '--disable-interactivity', '--accept-source-agreements'];
 
@@ -69,8 +71,8 @@ export interface UpdateDeps {
   addon?: () => { id: string; name: string; version: string } | null;
   /** 테스트 주입용(기본: 전역 fetch). */
   fetchImpl?: typeof fetch;
-  /** 테스트 주입용: WindowsApps 폴더 항목 이름(기본: %ProgramFiles%\WindowsApps 목록, 읽지 못하면 null). */
-  listWindowsApps?: () => readonly string[] | null;
+  /** 테스트 주입용: %ProgramFiles%\WindowsApps 아래 해당 이름의 폴더가 있는지(기본: fs 확인, 모르면 false). */
+  windowsAppsExists?: (folder: string) => boolean;
   /** 테스트 주입용: winget 1회 실행(기본: 셸 없이 직접 실행, 30초 제한). */
   execWinget?: (winget: string, args: string[]) => Promise<{ code: number | null; out: string; timedOut: boolean }>;
 }
@@ -121,6 +123,8 @@ export class UpdateService {
   private checkedAt: number | null = null;
   private checking: Promise<UpdateStateDto> | null = null;
   private claudeUpdated = false;
+  /** pwsh 단계가 성공했는데도 설치 버전이 안 바뀐(등록 대기) 실행 전 설치 버전. 메모리에만 둔다(재시작 뒤에는 폴더 확인이 맡는다). */
+  private pwshStagedFrom: string | null = null;
   private startupAvailable: number | null = null;
   /** 세션을 닫는 중이거나 psmux·pwsh 단계가 있는 실행 중: psmux를 실행하는 기능(새 세션·목록 조회 등)을 막는다. */
   private lockSessions = false;
@@ -219,7 +223,13 @@ export class UpdateService {
         const out = offlineDowngrade(r, failOf(g), failOf(n));
         if (out !== r) log('warn', `update check ${id}: npm and GitHub both unreachable; winget result (${r.status}) not trusted`);
         // MSIX는 실행 중인 pwsh가 있으면 새 패키지를 내려받아 두기만 한다(winget은 계속 '업데이트 가능')
-        return id === 'pwsh' && out.status === 'available' ? stagedPending(out, this.listWindowsApps(), PWSH_MSIX) : out;
+        if (id !== 'pwsh') return out;
+        // 실행 직후 재확인: 단계는 성공했는데 설치 버전이 그대로면 폴더 확인과 상관없이 등록 대기. 표식은 아래 조건에서만 버린다
+        if (out.status === 'available' && out.installed !== null && out.installed === this.pwshStagedFrom) return { ...out, status: 'pending' };
+        // 확인 실패(네트워크·시간 초과 등)는 표식을 유지한다: 최신·미설치이거나 설치 버전이 바뀐 경우만 버린다
+        const m = this.pwshStagedFrom;
+        if (out.status === 'latest' || out.status === 'notInstalled' || (m !== null && out.installed !== null && out.installed !== m)) this.pwshStagedFrom = null;
+        return out.status === 'available' ? stagedPending(out, this.windowsAppsExists(), PWSH_MSIX, PWSH_MSIX_PUBLISHER) : out;
       };
       const jobs: Record<UpdateItemId, () => Promise<CheckResult>> = {
         app: () => this.checkRelease(github, this.deps.appVersion),
@@ -286,6 +296,7 @@ export class UpdateService {
         }
       }
       this.claudeUpdated = false;
+      if (steps.includes('pwsh')) this.pwshStagedFrom = null; // pwsh 단계가 없는 실행은 표식을 건드리지 않는다
       log('info', `update run start: ${steps.join(' → ')}`);
       const done = this.runner.start(steps);
       if (!done) {
@@ -316,6 +327,10 @@ export class UpdateService {
   private finish(run: UpdateRunDto): void {
     this.lockSessions = false;
     this.claudeUpdated = run.steps.some((s) => s.id === 'claude' && s.status === 'ok');
+    // 재확인이 행의 설치 버전을 덮어쓰기 전의 값을 기억한다
+    if (run.steps.some((s) => s.id === 'pwsh')) {
+      this.pwshStagedFrom = run.steps.some((s) => s.id === 'pwsh' && s.status === 'ok') ? (this.rows.find((r) => r.id === 'pwsh')?.installed ?? null) : null;
+    }
     log('info', `update run ${run.status}: ok=${run.ok} fail=${run.fail} [${run.steps.map((s) => `${s.id}:${s.status}`).join(', ')}]`);
     this.emit();
     void this.check().catch((e: unknown) => log('warn', `update recheck failed: ${errMsg(e)}`));
@@ -361,16 +376,27 @@ export class UpdateService {
     return a ? row?.installed === a.version && row.name === a.name : !row;
   }
 
-  /** WindowsApps 폴더 항목 이름. 권한 없음·없는 폴더 등은 null(판단을 바꾸지 않는다). 하위 프로세스·권한 상승 없이 fs만. */
-  private listWindowsApps(): readonly string[] | null {
-    if (this.deps.listWindowsApps) return this.deps.listWindowsApps();
+  /**
+   * WindowsApps 아래 정확한 패키지 폴더가 있는지(확인마다 새로 만든다). 목록(readdir)은 비관리자에게 EPERM이라 폴더 이름으로 직접 확인.
+   * 없음(ENOENT)은 false, 그 밖의 오류(EPERM 등)는 모른다 → false(결과를 바꾸지 않음)이고 확인당 한 번만 기록. 하위 프로세스·권한 상승 없이 fs만.
+   */
+  private windowsAppsExists(): (folder: string) => boolean {
+    if (this.deps.windowsAppsExists) return this.deps.windowsAppsExists;
     const dir = join(process.env.ProgramFiles || 'C:\\Program Files', 'WindowsApps');
-    try {
-      return readdirSync(dir);
-    } catch (e) {
-      log('info', `update: WindowsApps not listed (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
-      return null;
-    }
+    let logged = false;
+    return (folder) => {
+      try {
+        accessSync(join(dir, folder));
+        return true;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && !logged) {
+          logged = true;
+          log('info', `update: WindowsApps folder not checkable (${code ?? 'error'})`);
+        }
+        return false;
+      }
+    };
   }
 
   private async checkClaude(npm: Promise<FetchResult>): Promise<CheckResult> {
