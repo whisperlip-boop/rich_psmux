@@ -14,6 +14,8 @@ export interface ActivityEvent {
   kind: string;
   tool?: string;
   toolUseId?: string;
+  /** hook only: fired inside a subagent (Claude Code agent_id present). */
+  sub?: boolean;
   /** ≤120자: 파일 이름, 명령 첫 줄, 검색어, 작업 제목. */
   detail?: string;
   /** 편집한 파일. 탭 폴더 안이면 상대 경로. */

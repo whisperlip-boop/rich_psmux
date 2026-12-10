@@ -256,6 +256,26 @@ describe('tab status aggregation', () => {
       vi.useRealTimers();
     }
   });
+  it('remindWait: no reminder when the lead exited while waiting; reminder as before when it did not', () => {
+    vi.useFakeTimers();
+    try {
+      const fired: string[] = [];
+      const tt = new TabTimers();
+      const run = (cur: TabStateDto, pn: string): void => {
+        remindWait(tt, 't', pn, () => cur, (x) => fired.push(x.tabId));
+        vi.advanceTimersByTime(WAIT_REMIND_MS);
+      };
+      const panes = [pane('%0', { waiting: true }), pane('%1', { waiting: true })];
+      run(tab({ leadExited: true, panes }), '%0');
+      expect(fired).toEqual([]);
+      run(tab({ leadExited: true, panes }), '%1');
+      expect(fired).toEqual(['t']);
+      run(tab({ leadExited: false, panes }), '%0');
+      expect(fired).toEqual(['t', 't']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('a newer turn end restarts the wait; closing the tab cancels it', () => {
     vi.useFakeTimers();
     try {

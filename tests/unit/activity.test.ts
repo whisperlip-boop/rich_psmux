@@ -205,6 +205,14 @@ describe('hook 기록 → 이벤트', () => {
     expect(hookEvent({ t: T + 6, event: 'PostToolUseFailure', toolName: 'Bash', toolUseId: 'toolu_9' }, '%1', T)).toEqual({ t: T + 6, pane: '%1', src: 'hook', kind: 'PostToolUseFailure', tool: 'Bash', toolUseId: 'toolu_9' });
   });
 
+  it('sub: parseHookLine은 === true만 받고, hookEvent는 그때만 sub:true를 싣는다', () => {
+    expect(parseHookLine('{"t":1,"event":"PreToolUse","sub":true}')?.sub).toBe(true);
+    for (const v of ['false', '"true"', '1', 'null']) expect(parseHookLine(`{"t":1,"event":"PreToolUse","sub":${v}}`)).not.toHaveProperty('sub');
+    expect(parseHookLine('{"t":1,"event":"PreToolUse"}')).not.toHaveProperty('sub');
+    expect(hookEvent({ t: T, event: 'PreToolUse', toolName: 'Read', sub: true }, '%1', T)).toEqual({ t: T, pane: '%1', src: 'hook', kind: 'PreToolUse', tool: 'Read', sub: true });
+    expect(hookEvent({ t: T, event: 'PreToolUse', toolName: 'Read' }, '%1', T)).not.toHaveProperty('sub');
+  });
+
   it('이름 값은 80자·제어 문자 제거, 이벤트 이름이 비면 버린다', () => {
     const ev = hookEvent({ t: T, event: `Pre\u001bTool${'e'.repeat(100000)}`, notificationType: 'x'.repeat(500), toolName: `B\u2028${'b'.repeat(10000)}` }, '%1', T);
     expect(ev?.kind).toBe(`PreTool${'e'.repeat(73)}:${'x'.repeat(80)}`);
@@ -322,33 +330,6 @@ describe('hookRecorder 기록 형식', () => {
     expect(run([], inSub)).not.toHaveProperty('sub');
     expect(run(['--tool-use-id'], { agent_id: 7 }).sub).toBe(false);
   }, 30000);
-});
-
-describe('v8-count (1.1.2 C1 측정, 임시)', () => {
-  it('대화별로 세고, 리드 Stop 뒤 서브에이전트 도구 시작·놓친 기록 의심을 따로 센다. sid는 출력하지 않는다', () => {
-    const f = join(tmp, 'v8.jsonl');
-    const L = (t: number, event: string, sub: boolean | undefined, agentType?: string, toolName?: string): string =>
-      JSON.stringify({ t, event, sid: 'sid-secret', agentType, toolName, sub });
-    writeFileSync(f, [
-      L(1, 'PreToolUse', false, 'ceo', 'Agent'),
-      L(2, 'PreToolUse', true, 'general-purpose', 'Bash'),
-      L(3, 'Stop', false, 'ceo'),
-      L(4, 'PreToolUse', true, 'general-purpose', 'Bash'),
-      L(5, 'PostToolUse', false, 'general-purpose', 'Bash'),
-      L(6, 'UserPromptSubmit', false, 'ceo'),
-      L(7, 'PreToolUse', true, 'general-purpose', 'Bash'),
-      L(8, 'Stop', undefined, 'ceo'),
-      '{broken',
-    ].join('\n'));
-    const out = execFileSync(process.execPath, [join(__dirname, '../../scripts/v8-count.mjs'), f], { encoding: 'utf8' });
-    expect(out).toMatch(/run 1: .*8 records, lead type ceo/);
-    expect(out).toContain('subagent tool starts (sub=true PreToolUse): 3');
-    expect(out).toContain('before its next prompt/tool: 1');
-    expect(out).toContain('type differs from lead): 1');
-    expect(out).toContain('records without sub (probe off or older build): 1');
-    expect(out).toContain('unreadable lines: 1');
-    expect(out).not.toContain('sid-secret');
-  });
 });
 
 describe('locateTranscript 경로 제한', () => {

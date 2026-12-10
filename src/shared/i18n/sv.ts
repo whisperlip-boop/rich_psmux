@@ -533,17 +533,14 @@ export const sv: Dict = {
   'card.restartLead': 'Starta om',
   'card.resumeLead': 'Återuppta',
   'status.question': 'Väntar på svar',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Ingen offentlig version',
+  'update.cardDoneStaged': 'Uppdateringen är klar – {ok} lyckades, {staged} väntar på omstart, {fail} misslyckades',
+  'update.cardStoppedStaged': 'Uppdateringen stoppades – {ok} lyckades, {staged} väntar på omstart, {fail} misslyckades',
+  'set.quietBoth': 'Ange båda tiderna eller lämna båda fälten tomma.',
+  'set.quietSame': 'Start- och sluttiden måste vara olika.',
+  'settings.quietHours': 'Tysta timmar',
+  'settings.quietFrom': 'Från',
+  'settings.quietTo': 'Till',
+  'settings.quietHint': 'Inga aviseringar eller blinkningar i aktivitetsfältet under den här tiden (lokal tid; kan gå över midnatt). Lämna båda fälten tomma om du vill stänga av funktionen.',
+  'notify.stillWaiting': 'Väntar fortfarande på ditt godkännande efter 5 minuter.',
 };

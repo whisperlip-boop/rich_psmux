@@ -537,17 +537,14 @@ export const mr: Dict = {
   'card.restartLead': 'पुन्हा सुरू करा',
   'card.resumeLead': 'सुरू ठेवा',
   'status.question': 'उत्तराच्या प्रतीक्षेत',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'सार्वजनिक रिलीझ नाही',
+  'update.cardDoneStaged': 'अपडेट पूर्ण — यशस्वी {ok} / पुन्हा सुरू होण्याच्या प्रतीक्षेत {staged} / अयशस्वी {fail}',
+  'update.cardStoppedStaged': 'अपडेट थांबवले — यशस्वी {ok} / पुन्हा सुरू होण्याच्या प्रतीक्षेत {staged} / अयशस्वी {fail}',
+  'set.quietBoth': 'दोन्ही वेळा भरा, किंवा दोन्ही रिकाम्या ठेवा.',
+  'set.quietSame': 'सुरुवातीची आणि शेवटची वेळ वेगवेगळी असणे आवश्यक आहे.',
+  'settings.quietHours': 'शांत वेळ',
+  'settings.quietFrom': 'सुरुवात',
+  'settings.quietTo': 'शेवट',
+  'settings.quietHint': 'या दोन वेळांदरम्यान सूचना दाखवल्या जात नाहीत आणि टास्कबार चमकत नाही (स्थानिक वेळ; कालावधी मध्यरात्रीच्या पुढे जाऊ शकतो). हे बंद करण्यासाठी दोन्ही वेळा रिकाम्या ठेवा.',
+  'notify.stillWaiting': '5 मिनिटे झाली, अजूनही तुमच्या मंजुरीची प्रतीक्षा करत आहे.',
 };

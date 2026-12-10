@@ -539,17 +539,14 @@ export const te: Dict = {
   'card.restartLead': 'పునఃప్రారంభించు',
   'card.resumeLead': 'కొనసాగించు',
   'status.question': 'సమాధానం కోసం వేచి ఉంది',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'పబ్లిక్ విడుదల లేదు',
+  'update.cardDoneStaged': 'నవీకరణ పూర్తయింది — {ok} విజయవంతం, {staged} పునఃప్రారంభం కోసం నిరీక్షణలో, {fail} విఫలం',
+  'update.cardStoppedStaged': 'నవీకరణ ఆపివేయబడింది — {ok} విజయవంతం, {staged} పునఃప్రారంభం కోసం నిరీక్షణలో, {fail} విఫలం',
+  'set.quietBoth': 'రెండు సమయాలనూ నమోదు చేయండి, లేదా రెండింటినీ ఖాళీగా వదిలేయండి.',
+  'set.quietSame': 'ప్రారంభ సమయం, ముగింపు సమయం వేర్వేరుగా ఉండాలి.',
+  'settings.quietHours': 'నిశ్శబ్ద సమయం',
+  'settings.quietFrom': 'ప్రారంభం',
+  'settings.quietTo': 'ముగింపు',
+  'settings.quietHint': 'ఈ సమయంలో నోటిఫికేషన్‌లు, టాస్క్‌బార్ మెరుపులు చూపబడవు (స్థానిక సమయం; అర్ధరాత్రి దాటవచ్చు). దీన్ని ఆఫ్ చేయడానికి రెండింటినీ ఖాళీగా వదిలేయండి.',
+  'notify.stillWaiting': '5 నిమిషాలుగా మీ ఆమోదం కోసం వేచి ఉంది.',
 };

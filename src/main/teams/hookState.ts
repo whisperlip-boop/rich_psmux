@@ -16,6 +16,8 @@ export interface HookRecord {
   toolName?: string;
   /** 도구 호출 ID(≤64자, 내용 아님). */
   toolUseId?: string;
+  /** 서브에이전트 안에서 발생한 기록(원본 값이 true일 때만). */
+  sub?: true;
 }
 
 /** 칸별 승인 대기 상태·마지막 차례 종료 시각. */
@@ -53,7 +55,8 @@ export function applyHookRecord(st: HookState, rec: HookRecord, leadPaneId: stri
   if (!pane && leadPaneId && rec.agentType === leadAgentType) pane = leadPaneId;
   if (!pane) return null;
   if (rec.sid) st.sidToPane[rec.sid] = pane;
-  if (pane !== leadPaneId && (rec.agentType || rec.teammateName)) {
+  // 서브에이전트 타입(Explore 등)이 팀원 칸의 타입을 덮어쓰지 않게 한다.
+  if (!rec.sub && pane !== leadPaneId && (rec.agentType || rec.teammateName)) {
     const h = st.hints[pane] ?? {};
     st.hints[pane] = { agentType: rec.agentType ?? h.agentType, teammateName: rec.teammateName ?? h.teammateName };
   }
@@ -76,6 +79,7 @@ export function parseHookLine(line: string): HookRecord | null {
     return {
       t: o.t, event: o.event, sid: s('sid'), pane: s('pane'), agentType: s('agentType'), teammateName: s('teammateName'), notificationType: s('notificationType'), toolName: s('toolName'),
       ...(id && TOOL_USE_ID_RE.test(id) ? { toolUseId: id } : {}),
+      ...(o.sub === true ? { sub: true as const } : {}),
     };
   } catch {
     return null;

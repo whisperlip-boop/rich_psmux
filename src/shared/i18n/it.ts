@@ -564,17 +564,14 @@ export const it: Dict = {
   'card.restartLead': 'Riavvia',
   'card.resumeLead': 'Riprendi',
   'status.question': 'In attesa di risposta',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Nessuna release pubblica',
+  'update.cardDoneStaged': 'Aggiornamento completato — riusciti: {ok}, in attesa di riavvio: {staged}, non riusciti: {fail}',
+  'update.cardStoppedStaged': 'Aggiornamento interrotto — riusciti: {ok}, in attesa di riavvio: {staged}, non riusciti: {fail}',
+  'set.quietBoth': 'Inserisci entrambi gli orari o lasciali entrambi vuoti.',
+  'set.quietSame': "L'ora di inizio e quella di fine devono essere diverse.",
+  'settings.quietHours': 'Non disturbare',
+  'settings.quietFrom': 'Inizio',
+  'settings.quietTo': 'Fine',
+  'settings.quietHint': 'Nessuna notifica né lampeggio della barra delle applicazioni in questa fascia oraria (ora locale; può superare la mezzanotte). Per disattivarla, lascia vuoti entrambi i campi.',
+  'notify.stillWaiting': 'In attesa della tua approvazione da 5 minuti.',
 };

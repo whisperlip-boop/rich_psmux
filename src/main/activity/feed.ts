@@ -66,6 +66,7 @@ export function hookEvent(rec: HookRecord, pane: string, now: number): ActivityE
     kind: nt ? `${event}:${nt}` : event,
     ...(tool ? { tool } : {}),
     ...(rec.toolUseId ? { toolUseId: rec.toolUseId } : {}),
+    ...(rec.sub ? { sub: true } : {}),
   };
 }
 

@@ -141,7 +141,8 @@ export function remindWait(timers: TabTimers, tabId: string, pane: string, getTa
   // wait counter from main if users report it.
   timers.set(waitKey(tabId, pane), WAIT_REMIND_MS, () => {
     const tab = getTab();
-    if (tab && !tab.terminating && tab.panes.some((p) => p.paneId === pane && p.waiting)) onFire(tab);
+    // 리드가 종료됐으면(Claude가 승인 대기 중 죽어 SessionEnd·Stop이 없을 때) waiting이 남아 있어도 알리지 않는다
+    if (tab && !tab.terminating && !(tab.leadExited && pane === tab.leadPaneId) && tab.panes.some((p) => p.paneId === pane && p.waiting)) onFire(tab);
   });
 }
 

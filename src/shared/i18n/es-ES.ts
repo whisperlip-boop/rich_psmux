@@ -69,4 +69,5 @@ export const esES: Dict = {
   'settings.keepAwakeHint': 'La pantalla puede apagarse igualmente. Si cierras la tapa o eliges Suspender, el ordenador se suspenderá de todos modos.',
   'sidebar.contentHint': 'Pulsa Enter para buscar dentro de las conversaciones',
   'card.leadExited': 'Claude Code se ha cerrado',
+  'set.quietBoth': 'Introduce las dos horas o deja ambas vacías.',
 };

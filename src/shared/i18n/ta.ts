@@ -539,17 +539,14 @@ export const ta: Dict = {
   'card.restartLead': 'மீண்டும் தொடங்கு',
   'card.resumeLead': 'தொடர்',
   'status.question': 'பதிலுக்காகக் காத்திருக்கிறது',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'பொது வெளியீடு இல்லை',
+  'update.cardDoneStaged': 'புதுப்பிப்பு முடிந்தது — {ok} வெற்றி, {staged} மறுதொடக்கத்திற்குக் காத்திருப்பு, {fail} தோல்வி',
+  'update.cardStoppedStaged': 'புதுப்பிப்பு நிறுத்தப்பட்டது — {ok} வெற்றி, {staged} மறுதொடக்கத்திற்குக் காத்திருப்பு, {fail} தோல்வி',
+  'set.quietBoth': 'இரண்டு நேரங்களையும் உள்ளிடவும் அல்லது இரண்டையும் காலியாக விடவும்.',
+  'set.quietSame': 'தொடக்க நேரமும் முடிவு நேரமும் வெவ்வேறாக இருக்க வேண்டும்.',
+  'settings.quietHours': 'அமைதி நேரம்',
+  'settings.quietFrom': 'தொடக்கம்',
+  'settings.quietTo': 'முடிவு',
+  'settings.quietHint': 'இந்த நேரத்தில் அறிவிப்புகளும் பணிப்பட்டி ஒளிர்வும் காட்டப்படாது (உள்ளூர் நேரம்; நள்ளிரவைக் கடக்கலாம்). இதை முடக்க இரண்டையும் காலியாக விடவும்.',
+  'notify.stillWaiting': '5 நிமிடங்களாக உங்கள் ஒப்புதலுக்காகக் காத்திருக்கிறது.',
 };

@@ -536,17 +536,14 @@ export const ml: Dict = {
   'card.restartLead': 'പുനരാരംഭിക്കുക',
   'card.resumeLead': 'തുടരുക',
   'status.question': 'മറുപടി കാത്തിരിക്കുന്നു',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'പൊതു റിലീസ് ഇല്ല',
+  'update.cardDoneStaged': 'അപ്‌ഡേറ്റ് പൂർത്തിയായി — വിജയിച്ചത്: {ok}, പുനരാരംഭം കാത്തിരിക്കുന്നത്: {staged}, പരാജയപ്പെട്ടത്: {fail}',
+  'update.cardStoppedStaged': 'അപ്‌ഡേറ്റ് നിർത്തി — വിജയിച്ചത്: {ok}, പുനരാരംഭം കാത്തിരിക്കുന്നത്: {staged}, പരാജയപ്പെട്ടത്: {fail}',
+  'set.quietBoth': 'രണ്ട് സമയങ്ങളും നൽകുക, അല്ലെങ്കിൽ രണ്ടും ശൂന്യമായി വിടുക.',
+  'set.quietSame': 'ആരംഭ സമയവും അവസാന സമയവും വ്യത്യസ്തമായിരിക്കണം.',
+  'settings.quietHours': 'നിശ്ശബ്ദ സമയം',
+  'settings.quietFrom': 'ആരംഭം',
+  'settings.quietTo': 'അവസാനം',
+  'settings.quietHint': 'ഈ സമയത്തിനിടയിൽ അറിയിപ്പുകളോ ടാസ്‌ക്ബാർ മിന്നലോ ഉണ്ടാകില്ല (പ്രാദേശിക സമയം; അർദ്ധരാത്രി കടന്നുപോകാം). ഇത് ഓഫാക്കാൻ രണ്ടും ശൂന്യമായി വിടുക.',
+  'notify.stillWaiting': '5 മിനിറ്റായി അംഗീകാരം കാത്തിരിക്കുന്നു.',
 };

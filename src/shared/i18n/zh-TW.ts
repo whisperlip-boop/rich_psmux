@@ -534,17 +534,14 @@ export const zhTW: Dict = {
   'card.restartLead': '重新啟動',
   'card.resumeLead': '繼續對話',
   'status.question': '等待回答',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': '沒有公開發行版本',
+  'update.cardDoneStaged': '更新完成：成功 {ok} 個，等待重新啟動 {staged} 個，失敗 {fail} 個',
+  'update.cardStoppedStaged': '更新已停止：成功 {ok} 個，等待重新啟動 {staged} 個，失敗 {fail} 個',
+  'set.quietBoth': '請輸入兩個時間，或將兩個時間都保留空白。',
+  'set.quietSame': '開始時間和結束時間不能相同。',
+  'settings.quietHours': '勿擾時段',
+  'settings.quietFrom': '從',
+  'settings.quietTo': '到',
+  'settings.quietHint': '此時段內不會顯示通知，工作列也不會閃爍（以當地時間為準，可跨越午夜）。若要關閉此功能，請將兩個時間都保留空白。',
+  'notify.stillWaiting': '仍在等待您的核准，已經過 5 分鐘。',
 };

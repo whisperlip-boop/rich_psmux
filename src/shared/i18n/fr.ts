@@ -565,17 +565,14 @@ export const fr: Dict = {
   'card.restartLead': 'Redémarrer',
   'card.resumeLead': 'Reprendre',
   'status.question': 'En attente de réponse',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Aucune version publique',
+  'update.cardDoneStaged': 'Mise à jour terminée — réussites : {ok}, en attente de redémarrage : {staged}, échecs : {fail}',
+  'update.cardStoppedStaged': 'Mise à jour arrêtée — réussites : {ok}, en attente de redémarrage : {staged}, échecs : {fail}',
+  'set.quietBoth': 'Saisissez les deux heures ou laissez-les vides.',
+  'set.quietSame': 'Les heures de début et de fin doivent être différentes.',
+  'settings.quietHours': 'Heures calmes',
+  'settings.quietFrom': 'Début',
+  'settings.quietTo': 'Fin',
+  'settings.quietHint': "Aucune notification ni clignotement de la barre des tâches pendant cette plage (heure locale ; elle peut passer minuit). Pour désactiver cette option, laissez les deux champs vides.",
+  'notify.stillWaiting': 'En attente de votre approbation depuis 5 minutes.',
 };

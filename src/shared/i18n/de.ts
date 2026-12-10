@@ -542,17 +542,14 @@ export const de: Dict = {
   'card.restartLead': 'Neu starten',
   'card.resumeLead': 'Fortsetzen',
   'status.question': 'Wartet auf Antwort',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Kein öffentliches Release',
+  'update.cardDoneStaged': 'Update abgeschlossen – {ok} erfolgreich, {staged} mit ausstehendem Neustart, {fail} fehlgeschlagen',
+  'update.cardStoppedStaged': 'Update gestoppt – {ok} erfolgreich, {staged} mit ausstehendem Neustart, {fail} fehlgeschlagen',
+  'set.quietBoth': 'Geben Sie beide Uhrzeiten ein oder lassen Sie beide Felder leer.',
+  'set.quietSame': 'Start- und Endzeit müssen sich unterscheiden.',
+  'settings.quietHours': 'Ruhezeiten',
+  'settings.quietFrom': 'Von',
+  'settings.quietTo': 'Bis',
+  'settings.quietHint': 'In diesem Zeitraum keine Benachrichtigungen und kein Blinken der Taskleiste (Ortszeit; auch über Mitternacht hinweg möglich). Lassen Sie zum Deaktivieren beide Felder leer.',
+  'notify.stillWaiting': 'Wartet bereits seit 5 Minuten auf Ihre Genehmigung.',
 };

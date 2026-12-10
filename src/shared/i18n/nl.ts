@@ -539,17 +539,14 @@ export const nl: Dict = {
   'card.restartLead': 'Opnieuw starten',
   'card.resumeLead': 'Hervatten',
   'status.question': 'Wacht op antwoord',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Geen openbare release',
+  'update.cardDoneStaged': 'Update voltooid — {ok} geslaagd, {staged} in afwachting van herstart, {fail} mislukt',
+  'update.cardStoppedStaged': 'Update gestopt — {ok} geslaagd, {staged} in afwachting van herstart, {fail} mislukt',
+  'set.quietBoth': 'Vul beide tijden in of laat beide velden leeg.',
+  'set.quietSame': 'De begin- en eindtijd moeten van elkaar verschillen.',
+  'settings.quietHours': 'Stille uren',
+  'settings.quietFrom': 'Van',
+  'settings.quietTo': 'Tot',
+  'settings.quietHint': 'Tussen deze tijden geen meldingen en geen knipperende taakbalk (lokale tijd; mag over middernacht heen lopen). Laat beide velden leeg om dit uit te schakelen.',
+  'notify.stillWaiting': 'Wacht al 5 minuten op je goedkeuring.',
 };

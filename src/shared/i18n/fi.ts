@@ -544,17 +544,14 @@ export const fi: Dict = {
   'card.restartLead': 'Käynnistä uudelleen',
   'card.resumeLead': 'Jatka',
   'status.question': 'Odottaa vastausta',
-  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
-  'about.status.noRelease': 'No public release',
-  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
-  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
-  // TODO(i18n) 번역 대기: 방해 금지 시간·5분 승인 대기 다시 알림(1.1.2 R1)
-  'set.quietBoth': 'Enter both times, or leave both empty.',
-  'set.quietSame': 'The start and end times must be different.',
-  'settings.quietHours': 'Quiet hours',
-  'settings.quietFrom': 'From',
-  'settings.quietTo': 'To',
-  'settings.quietHint': 'No notifications or taskbar flashes between these times (local time; may cross midnight). Leave both empty to turn this off.',
-  'notify.stillWaiting': 'Still waiting for your approval after 5 minutes.',
+  'about.status.noRelease': 'Ei julkaistua versiota',
+  'update.cardDoneStaged': 'Päivitys valmis – onnistuneet: {ok}, uudelleenkäynnistystä odottavat: {staged}, epäonnistuneet: {fail}',
+  'update.cardStoppedStaged': 'Päivitys pysäytetty – onnistuneet: {ok}, uudelleenkäynnistystä odottavat: {staged}, epäonnistuneet: {fail}',
+  'set.quietBoth': 'Anna molemmat ajat tai jätä molemmat kentät tyhjiksi.',
+  'set.quietSame': 'Alkamis- ja päättymisaika eivät voi olla samat.',
+  'settings.quietHours': 'Hiljaiset tunnit',
+  'settings.quietFrom': 'Alkaa',
+  'settings.quietTo': 'Päättyy',
+  'settings.quietHint': 'Ilmoituksia ei näytetä eikä tehtäväpalkki vilku tänä aikana (paikallista aikaa; voi jatkua yli keskiyön). Poista toiminto käytöstä jättämällä molemmat kentät tyhjiksi.',
+  'notify.stillWaiting': 'On odottanut hyväksyntääsi jo 5 minuuttia.',
 };

@@ -119,6 +119,33 @@ describe('hookState', () => {
     applyHookRecord(st, { t: 5, event: 'Stop', pane: '%1' }, '%1', 'ceo');
     expect(st.done['%1']).toBe(10);
   });
+  it('a sub record keeps the pane hint but still applies waiting', () => {
+    const st = emptyHookState();
+    applyHookRecord(st, { t: 1, event: 'SessionStart', pane: '%5', sid: 's-dev', agentType: 'developer', teammateName: 'dev' }, '%1', 'ceo');
+    applyHookRecord(st, { t: 2, event: 'PermissionRequest', pane: '%5', agentType: 'Explore', sub: true }, '%1', 'ceo');
+    expect(st.hints['%5']).toEqual({ agentType: 'developer', teammateName: 'dev' });
+    expect(st.waiting['%5']).toBe(2);
+  });
+  it('a first-ever sub record maps pane and sid but writes no hint until a non-sub record', () => {
+    const st = emptyHookState();
+    expect(applyHookRecord(st, { t: 1, event: 'PreToolUse', pane: '%5', sid: 's-x', agentType: 'Explore', sub: true }, '%1', 'ceo')).toBe('%5');
+    expect(st.sidToPane['s-x']).toBe('%5');
+    expect(st.hints['%5']).toBeUndefined();
+    applyHookRecord(st, { t: 2, event: 'PreToolUse', pane: '%5', sid: 's-x', agentType: 'developer' }, '%1', 'ceo');
+    expect(st.hints['%5']).toEqual({ agentType: 'developer', teammateName: undefined });
+  });
+  it('sub and non-sub records clear waiting and set done identically', () => {
+    for (const sub of [undefined, true] as const) {
+      const st = emptyHookState();
+      const extra = sub ? { sub } : {};
+      applyHookRecord(st, { t: 1, event: 'PermissionRequest', pane: '%5' }, '%1', 'ceo');
+      applyHookRecord(st, { t: 2, event: 'PostToolUse', pane: '%5', ...extra }, '%1', 'ceo');
+      expect(st.waiting['%5']).toBeUndefined();
+      applyHookRecord(st, { t: 3, event: 'Stop', pane: '%5', ...extra }, '%1', 'ceo');
+      applyHookRecord(st, { t: 2, event: 'StopFailure', pane: '%5', ...extra }, '%1', 'ceo');
+      expect(st.done['%5']).toBe(3);
+    }
+  });
   it('returns null for events that cannot be mapped', () => {
     expect(applyHookRecord(emptyHookState(), { t: 1, event: 'Stop', sid: 'zzz', agentType: 'qa' }, '%1', 'ceo')).toBeNull();
   });
