@@ -33,6 +33,9 @@ export interface Settings {
   notifications: boolean;
   /** 컴퓨터 잠자기 막기: 끔 / 에이전트가 작업하는 동안 / 항상. */
   keepAwake: KeepAwakeMode;
+  /** 방해 금지 시작·끝(HH:MM 현지 시각, 시작 > 끝이면 자정을 넘김). 둘 다 빈 값 = 끔(기본). 이 시간에는 알림·작업 표시줄 깜박임 없음. */
+  quietStart: string;
+  quietEnd: string;
   /** UI 언어. 빈 값 = 고르지 않음(Windows 표시 언어를 따름, 파일에 기록하지 않음). */
   language: Lang | '';
 }
@@ -53,6 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   showInputBar: true,
   notifications: true,
   keepAwake: 'off',
+  quietStart: '',
+  quietEnd: '',
   language: '',
 };
 
@@ -61,6 +66,36 @@ const MAX_RECENT = 10;
 const LEGACY_FONT = "'Cascadia Mono', Consolas, 'D2Coding', 'Malgun Gothic', monospace";
 
 const isKeepAwake = (v: unknown): v is KeepAwakeMode => v === 'off' || v === 'agent' || v === 'on';
+const isHhmm = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const hhmmMinutes = (v: string): number => Number(v.slice(0, 2)) * 60 + Number(v.slice(3));
+
+/**
+ * 방해 금지 시각 검사. 둘 다 빈 값이면 끔(문제 없음).
+ *
+ * Returns:
+ *   문제가 없으면 null, 있으면 오류 문구 키.
+ */
+export function quietHoursError(start: unknown, end: unknown): 'set.invalid' | 'set.quietBoth' | 'set.quietSame' | null {
+  if (start === '' && end === '') return null;
+  if (typeof start !== 'string' || typeof end !== 'string') return 'set.invalid';
+  if (start === '' || end === '') return 'set.quietBoth';
+  if (!isHhmm(start) || !isHhmm(end)) return 'set.invalid';
+  return start === end ? 'set.quietSame' : null;
+}
+
+/** 지금이 방해 금지 시간인지(시작 포함·끝 제외, 시작 > 끝이면 자정을 넘김). 꺼져 있거나 값이 틀리면 false. */
+export function inQuietHours(start: string, end: string, now: Date): boolean {
+  if (!isHhmm(start) || !isHhmm(end) || start === end) return false;
+  const m = now.getHours() * 60 + now.getMinutes();
+  const a = hhmmMinutes(start);
+  const b = hhmmMinutes(end);
+  return a < b ? m >= a && m < b : m >= a || m < b;
+}
+
+/** 에이전트 알림(차례 끝·승인 대기·다시 알림)을 띄워도 되는지: 알림 설정이 켜져 있고, 창이 활성이 아니고, 방해 금지 시간이 아님. */
+export function noticeAllowed(s: Pick<Settings, 'notifications' | 'quietStart' | 'quietEnd'>, focused: boolean, now: Date): boolean {
+  return s.notifications && !focused && !inQuietHours(s.quietStart, s.quietEnd, now);
+}
 
 /** 저장값을 검증하며 기본값과 합친다(타입이 다른 필드는 버림). */
 export function normalizeSettings(raw: unknown): Settings {
@@ -80,6 +115,13 @@ export function normalizeSettings(raw: unknown): Settings {
   if (typeof o.showInputBar === 'boolean') s.showInputBar = o.showInputBar;
   if (typeof o.notifications === 'boolean') s.notifications = o.notifications;
   if (isKeepAwake(o.keepAwake)) s.keepAwake = o.keepAwake;
+  // 방해 금지는 두 시각이 함께 올바를 때만(깨진 값은 끔). 예전 파일에는 없음
+  const qs = o.quietStart ?? '';
+  const qe = o.quietEnd ?? '';
+  if (quietHoursError(qs, qe) === null) {
+    s.quietStart = qs as string;
+    s.quietEnd = qe as string;
+  } else log('warn', `settings: invalid quiet hours ignored (${JSON.stringify([qs, qe]).slice(0, 60)})`);
   // 알 수 없는 언어 값은 버리고 기본값(시스템 언어)을 쓴다
   if (isLang(o.language)) s.language = o.language;
   else if (o.language !== undefined && o.language !== '') log('warn', `settings: unknown language ignored (${JSON.stringify(o.language).slice(0, 40)})`);
@@ -211,11 +253,14 @@ export async function validateSettings(raw: unknown, fsx: PathChecks = FS_CHECKS
   if (typeof o.showInputBar !== 'boolean') errors.showInputBar = tr('set.invalid');
   if (typeof o.notifications !== 'boolean') errors.notifications = tr('set.invalid');
   if (!isKeepAwake(o.keepAwake)) errors.keepAwake = tr('set.invalid');
+  const quietErr = quietHoursError(o.quietStart, o.quietEnd);
+  // 시작이 올바른데 문제가 있으면 끝 칸 문제(같은 시각은 시작 칸에 표시)
+  if (quietErr) errors[quietErr !== 'set.quietSame' && isHhmm(o.quietStart) ? 'quietEnd' : 'quietStart'] = tr(quietErr);
   if (Object.keys(errors).length) return { values: null, errors };
   return {
     values: { psmuxPath, pwshPath, leadCommand, historyDir, fontFamily, fontSize, theme: theme as ThemeMode, showSdkSessions: o.showSdkSessions as boolean,
       checkUpdatesOnStartup: o.checkUpdatesOnStartup as boolean, showInputBar: o.showInputBar as boolean, notifications: o.notifications as boolean,
-      keepAwake: o.keepAwake as KeepAwakeMode },
+      keepAwake: o.keepAwake as KeepAwakeMode, quietStart: o.quietStart as string, quietEnd: o.quietEnd as string },
     errors,
   };
 }

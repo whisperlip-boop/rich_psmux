@@ -431,7 +431,7 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .settings legend { padding: 0 8px 0 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .field label, .field__label { font-size: 12px; font-weight: 600; }
-.field input[type="text"], .field input[type="number"] { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); color: var(--text); font-family: var(--font-mono); font-size: 13px; }
+.field input[type="text"], .field input[type="number"], .field input[type="time"] { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); color: var(--text); font-family: var(--font-mono); font-size: 13px; }
 .field input::placeholder { color: var(--placeholder); font-family: var(--font-ui); } /* 안내 문구는 UI 글꼴: 고정폭 글꼴에서 인도계 문자 자간이 벌어짐 */
 .field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring); }
 .field input[aria-invalid="true"] { border-color: var(--danger); }

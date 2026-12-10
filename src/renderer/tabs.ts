@@ -98,24 +98,57 @@ export function settleDone(timers: TabTimers, tabId: string, doneAt: number, get
   });
 }
 
-/** 탭마다 하나뿐인 대기 타이머(차례 끝 알림): 같은 탭에 다시 걸면 이전 것을 취소하고 새로 기다린다. */
+/** 키(탭, 다시 알림은 탭·칸)마다 하나뿐인 대기 타이머: 같은 키에 다시 걸면 이전 것을 취소하고 새로 기다린다. */
 export class TabTimers {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  /** ms 뒤 fn 실행(그 탭의 이전 대기는 취소). */
-  set(tabId: string, ms: number, fn: () => void): void {
-    this.cancel(tabId);
-    this.timers.set(tabId, setTimeout(() => {
-      this.timers.delete(tabId);
+  /** ms 뒤 fn 실행(그 키의 이전 대기는 취소). */
+  set(key: string, ms: number, fn: () => void): void {
+    this.cancel(key);
+    this.timers.set(key, setTimeout(() => {
+      this.timers.delete(key);
       fn();
     }, ms));
   }
 
-  /** 그 탭의 대기 취소(탭 닫기). */
-  cancel(tabId: string): void {
-    clearTimeout(this.timers.get(tabId));
-    this.timers.delete(tabId);
+  /** 그 키의 대기 취소(탭 닫기·대기 끝). */
+  cancel(key: string): void {
+    clearTimeout(this.timers.get(key));
+    this.timers.delete(key);
   }
+}
+
+/** 승인 대기 다시 알림까지의 시간. */
+export const WAIT_REMIND_MS = 5 * 60_000;
+
+/** 다시 알림 타이머 키(탭·칸마다 하나, 탭 ID·칸 ID에 줄바꿈은 없음). */
+export const waitKey = (tabId: string, pane: string): string => `${tabId}\n${pane}`;
+
+/**
+ * 칸의 승인 대기가 WAIT_REMIND_MS 동안 이어지면 onFire를 한 번 부른다(대기 한 번에 하나). 대기가 끝나면 timers.cancel(waitKey(…))로
+ * 멈추고, 그 사이 놓친 끝(탭 닫힘·종료 중·칸 사라짐·대기 아님)은 실행 시점에 다시 확인한다.
+ *
+ * Args:
+ *   timers: 탭·칸별 타이머.
+ *   tabId: 탭.
+ *   pane: 승인 대기를 시작한 칸.
+ *   getTab: 확인 시점의 최신 탭 상태.
+ *   onFire: 알릴 때(그때의 탭 상태).
+ */
+export function remindWait(timers: TabTimers, tabId: string, pane: string, getTab: () => TabStateDto | undefined, onFire: (tab: TabStateDto) => void): void {
+  // shortcut: a wait that ends and restarts inside one hook batch keeps the old timer, so the reminder may come early
+  // (waitingAt cannot tell waits apart: a later Notification for the same request also updates it); upgrade to a per-pane
+  // wait counter from main if users report it.
+  timers.set(waitKey(tabId, pane), WAIT_REMIND_MS, () => {
+    const tab = getTab();
+    if (tab && !tab.terminating && tab.panes.some((p) => p.paneId === pane && p.waiting)) onFire(tab);
+  });
+}
+
+/** 승인 대기가 끝난 칸(직전엔 대기였는데 지금은 아니거나 사라짐). next가 없으면(탭 닫힘) 직전 대기 칸 전부. */
+export function endedWaits(prev: TabStateDto | undefined, next: TabStateDto | undefined): string[] {
+  const still = new Set(next?.panes.filter((p) => p.waiting).map((p) => p.paneId));
+  return (prev?.panes ?? []).filter((p) => p.waiting && !still.has(p.paneId)).map((p) => p.paneId);
 }
 
 /** 알림 제목에 넣을 이름을 n자(코드 포인트)로 자른다(main이 긴 제목을 버리지 않게, 서로게이트 쌍을 가르지 않음). */

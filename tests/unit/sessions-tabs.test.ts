@@ -10,7 +10,7 @@ import type { RunningDto, TabStateDto } from '../../src/shared/api';
 import { displayTitle, formatTime, groupHistory, itemDot } from '../../src/renderer/history';
 import { HoldBuffer } from '../../src/renderer/holdBuffer';
 import { DEFAULT_TAB_UI, ratioFromKey } from '../../src/renderer/layout';
-import { agentEvents, clipName, DONE_RETRY_CAP_MS, DONE_SETTLE_MS, doneDecision, markUnread, nextActiveAfterClose, normalizeSavedTabUi, settleDone, tabStatus, TabTimers, toSavedTabUi, workingTabCount } from '../../src/renderer/tabs';
+import { agentEvents, clipName, DONE_RETRY_CAP_MS, DONE_SETTLE_MS, doneDecision, endedWaits, markUnread, nextActiveAfterClose, normalizeSavedTabUi, remindWait, settleDone, tabStatus, TabTimers, toSavedTabUi, WAIT_REMIND_MS, waitKey, workingTabCount } from '../../src/renderer/tabs';
 
 vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
 
@@ -205,6 +205,53 @@ describe('tab status aggregation', () => {
       tt.cancel('u');
       step();
       expect(fired).toEqual(['t']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('endedWaits: panes whose approval wait ended or vanished; all waiting panes when the tab closed', () => {
+    const w = tab({ panes: [pane('%0', { waiting: true }), pane('%1', { waiting: true }), pane('%2')] });
+    expect(endedWaits(w, w)).toEqual([]);
+    expect(endedWaits(w, tab({ panes: [pane('%0'), pane('%2', { waiting: true })] }))).toEqual(['%0', '%1']);
+    expect(endedWaits(w, undefined)).toEqual(['%0', '%1']);
+    expect(endedWaits(undefined, w)).toEqual([]);
+  });
+  it('remindWait: one reminder after 5 minutes of waiting, none when the wait ends early or the tab closes', () => {
+    vi.useFakeTimers();
+    try {
+      const fired: string[] = [];
+      const tt = new TabTimers();
+      const waiting = tab({ panes: [pane('%0'), pane('%1', { waiting: true })] });
+      let cur: TabStateDto | undefined = waiting;
+      const start = (label: string): void => remindWait(tt, 't', '%1', () => cur, (x) => fired.push(`${label} ${x.tabId}`));
+      // 5분 내내 대기 → 한 번만
+      start('a');
+      vi.advanceTimersByTime(WAIT_REMIND_MS - 1);
+      expect(fired).toEqual([]);
+      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(WAIT_REMIND_MS * 3);
+      expect(fired).toEqual(['a t']);
+      // 5분 전에 대기가 끝남: 앱이 endedWaits로 취소
+      start('b');
+      vi.advanceTimersByTime(60_000);
+      const answered = tab({ panes: [pane('%0'), pane('%1')] });
+      for (const p of endedWaits(cur, answered)) tt.cancel(waitKey('t', p));
+      cur = answered;
+      vi.advanceTimersByTime(WAIT_REMIND_MS);
+      expect(fired).toEqual(['a t']);
+      // 취소를 놓쳐도 실행 시점 확인: 대기 아님·칸 사라짐·종료 중·탭 닫힘이면 알리지 않음
+      for (const s of [answered, tab({ panes: [pane('%0')] }), tab({ terminating: true, panes: [pane('%1', { waiting: true })] }), undefined]) {
+        cur = waiting;
+        start('c');
+        cur = s;
+        vi.advanceTimersByTime(WAIT_REMIND_MS);
+      }
+      expect(fired).toEqual(['a t']);
+      // 다음 대기는 새로 한 번
+      cur = waiting;
+      start('d');
+      vi.advanceTimersByTime(WAIT_REMIND_MS);
+      expect(fired).toEqual(['a t', 'd t']);
     } finally {
       vi.useRealTimers();
     }

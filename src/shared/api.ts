@@ -153,6 +153,9 @@ export interface EditableSettings {
   notifications: boolean;
   /** 컴퓨터 잠자기 막기(기본 끔). */
   keepAwake: KeepAwakeMode;
+  /** 방해 금지 시작·끝(HH:MM 현지 시각, 둘 다 빈 값 = 끔). */
+  quietStart: string;
+  quietEnd: string;
 }
 
 /** 항목별 오류(현재 UI 언어). */

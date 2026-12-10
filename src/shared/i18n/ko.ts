@@ -376,6 +376,8 @@ export const ko = {
   'set.fontSize': '글꼴 크기는 8~32 사이의 정수여야 합니다.',
   'set.theme': '알 수 없는 테마입니다.',
   'set.invalid': '값이 올바르지 않습니다.',
+  'set.quietBoth': '두 시각을 모두 입력하거나 모두 비우세요.',
+  'set.quietSame': '시작 시각과 끝 시각은 달라야 합니다.',
   'set.language': '알 수 없는 언어입니다.',
 
   // 경로 확인(main/psmux/env.ts)
@@ -528,9 +530,14 @@ export const ko = {
   'settings.secNotify': '알림·절전',
   'settings.notify': '에이전트가 차례를 마치거나 승인을 기다리면 Windows 알림 표시',
   'settings.notifyHint': 'Rich psmux 창이 활성 창이 아닐 때만 표시하며 소리는 나지 않습니다. 탭 하나만 끄려면 그 탭을 마우스 오른쪽 단추로 누르세요.',
+  'settings.quietHours': '방해 금지 시간',
+  'settings.quietFrom': '시작',
+  'settings.quietTo': '끝',
+  'settings.quietHint': '이 시간에는 알림과 작업 표시줄 깜박임을 표시하지 않습니다(현지 시각, 자정을 넘겨도 됨). 끄려면 두 칸을 모두 비우세요.',
   'notify.title': '{tab} · {agent}',
   'notify.done': '차례를 마쳤습니다. 다음 메시지를 입력할 수 있습니다.',
   'notify.approval': '승인을 기다리고 있습니다.',
+  'notify.stillWaiting': '5분째 승인을 기다리고 있습니다.',
   'tab.mute': '알림 끄기',
   'tab.unmute': '알림 켜기',
   'tab.mutedTip': '알림 꺼짐',

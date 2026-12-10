@@ -31,7 +31,7 @@ import { safeIpc } from './ipc';
 import { DEFAULT_TAB_UI, folderName, layoutFromCode, officeShown, tabTitles, type LayoutId, type TabUi } from './layout';
 import { errorNotice, type ErrorNotice } from './notice';
 import { updateSlots, type Slot } from './slots';
-import { addDirLeadPane, agentEvents, clipName, ctrlWAllowed, insertByCreatedAt, markUnread, nextActiveAfterClose, normalizeSavedTabUi, settleDone, tabAcceptsInput, TabTimers, toSavedTabUi, type AgentEvent } from './tabs';
+import { addDirLeadPane, agentEvents, clipName, ctrlWAllowed, endedWaits, insertByCreatedAt, markUnread, nextActiveAfterClose, normalizeSavedTabUi, remindWait, settleDone, tabAcceptsInput, TabTimers, toSavedTabUi, waitKey, type AgentEvent } from './tabs';
 import { applyTheme } from './theme';
 import { disposeTab, disposeTerminal, isAppShortcut, resetUpdateTerminal, setActiveTab, setTerminalFont, wireTerminalEvents } from './terminals';
 import { cardState, UPDATE_TAB } from './update';
@@ -147,6 +147,8 @@ export function App() {
   const firstSeen = useRef<Record<string, number>>({});
   /** 탭별 차례 끝 대기 타이머(settleDone: DONE_SETTLE_MS마다 doneDecision으로 다시 판단). */
   const doneTimers = useRef(new TabTimers());
+  /** 탭·칸별 승인 대기 다시 알림 타이머(remindWait: 대기가 끝나거나 탭을 닫으면 취소). */
+  const waitTimers = useRef(new TabTimers());
   // 키 처리기에서 최신 값을 쓰기 위한 참조
   // 토글 툴팁·하단 영역 문구는 추가 기능이 현재 언어로 준다(본체는 i18n 키를 늘리지 않음, 틀린 항목은 고정 영어)
   const addonLabels: AddonLabels | null = useMemo(() => (addon ? resolveLabels(addon.def, lang) : null), [addon, lang]);
@@ -163,25 +165,29 @@ export function App() {
   };
 
   /** Windows 알림 요청: 창이 비활성이고 탭 알림이 켜져 있을 때만(설정은 main이 확인). 이름은 잘라 제목 길이 제한을 넘지 않게. */
-  const notifyAgent = (s: TabStateDto, e: AgentEvent): void => {
+  const notifyAgent = (s: TabStateDto, pane: string, body: MsgKey): void => {
     if (document.hasFocus() || live.current.muted[s.tabId]) return;
-    const agent = s.panes.find((p) => p.paneId === e.pane)?.label.name ?? '';
-    window.ctd.notify(s.tabId, e.pane, t('notify.title', { tab: clipName(tabName(s)), agent: clipName(agent) }), t(e.kind === 'done' ? 'notify.done' : 'notify.approval'));
+    const agent = s.panes.find((p) => p.paneId === pane)?.label.name ?? '';
+    window.ctd.notify(s.tabId, pane, t('notify.title', { tab: clipName(tabName(s)), agent: clipName(agent) }), t(body));
   };
 
   /**
    * 차례 끝·승인 대기. 승인 대기 알림은 바로. 리드 차례 끝은 팀이 조용해질 때까지 기다린 뒤(settleDone, 팀 실행 중 리드가 팀원 메시지마다
    * 차례를 끝내는 소음 방지) 그때 보고 있지 않으면 읽지 않음 표시(알림 설정·끄기와 무관)와 Windows 알림 요청. 새 차례 끝은 기다림을 대신한다.
+   * 승인 대기가 5분 이어지면 같은 알림 경로로 한 번 더 알린다(remindWait).
    */
   const onAgentEvents = (s: TabStateDto, evs: AgentEvent[]): void => {
     const approval = evs.find((e) => e.kind === 'approval');
-    if (approval) notifyAgent(s, approval);
+    if (approval) notifyAgent(s, approval.pane, 'notify.approval');
+    for (const e of evs) {
+      if (e.kind === 'approval') remindWait(waitTimers.current, s.tabId, e.pane, () => lastState.current[s.tabId], (cur) => notifyAgent(cur, e.pane, 'notify.stillWaiting'));
+    }
     const done = evs.find((e) => e.kind === 'done');
     const doneAt = s.panes.find((p) => p.paneId === done?.pane)?.doneAt;
     if (!done || doneAt == null) return;
     settleDone(doneTimers.current, s.tabId, doneAt, () => lastState.current[s.tabId], Date.now, (cur) => {
       setUnread((u) => markUnread(u, cur.tabId, [done], document.hasFocus() && live.current.active === cur.tabId));
-      notifyAgent(cur, done);
+      notifyAgent(cur, done.pane, 'notify.done');
     });
   };
 
@@ -198,6 +204,7 @@ export function App() {
     }
     firstSeen.current[s.tabId] ??= Date.now();
     const evs = agentEvents(lastState.current[s.tabId], s, firstSeen.current[s.tabId]);
+    for (const p of endedWaits(lastState.current[s.tabId], s)) waitTimers.current.cancel(waitKey(s.tabId, p));
     lastState.current[s.tabId] = s;
     if (evs.length) onAgentEvents(s, evs);
     // 사라진 칸의 터미널 폐기
@@ -234,6 +241,7 @@ export function App() {
     delete panesSeen.current[tabId];
     delete slots.current[tabId];
     delete lastSaved.current[tabId];
+    for (const p of endedWaits(lastState.current[tabId], undefined)) waitTimers.current.cancel(waitKey(tabId, p));
     delete lastState.current[tabId];
     delete firstSeen.current[tabId];
     doneTimers.current.cancel(tabId);

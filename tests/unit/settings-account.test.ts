@@ -9,7 +9,7 @@ import { HistoryIndexer } from '../../src/main/history/indexer';
 import { asarUnpackedPath, cleanEnv, executableExists, probe, probeDir, probeExecutable } from '../../src/main/psmux/env';
 import { shellMatches, shellOptionPath } from '../../src/main/psmux/panes';
 import { classifySessions } from '../../src/main/psmux/sessionName';
-import { DEFAULT_SETTINGS, diffFromDefaults, leadCommandError, normalizeSettings, validateSettings, type PathChecks } from '../../src/main/settings';
+import { DEFAULT_SETTINGS, diffFromDefaults, inQuietHours, leadCommandError, noticeAllowed, normalizeSettings, quietHoursError, validateSettings, type PathChecks } from '../../src/main/settings';
 import { initialOf } from '../../src/renderer/components/AccountArea';
 import { trapTarget } from '../../src/renderer/dialog';
 import { resolveTheme } from '../../src/renderer/theme';
@@ -29,6 +29,64 @@ const fsx = (files: string[], dirs: string[], slow: string[] = []): PathChecks =
   isDir: async (p) => (slow.includes(p) ? 'timeout' : dirs.includes(p) ? 'ok' : 'missing'),
 });
 const check = (o: unknown, f: PathChecks = fsx([], [])): ReturnType<typeof validateSettings> => validateSettings(o, f);
+
+describe('quiet hours and notice rules', () => {
+  const at = (hh: number, mm: number): Date => new Date(2026, 11, 10, hh, mm);
+  it('inQuietHours: start included, end excluded, crossing midnight, off when empty or bad', () => {
+    expect(inQuietHours('09:00', '17:30', at(9, 0))).toBe(true);
+    expect(inQuietHours('09:00', '17:30', at(17, 29))).toBe(true);
+    expect(inQuietHours('09:00', '17:30', at(17, 30))).toBe(false);
+    expect(inQuietHours('09:00', '17:30', at(8, 59))).toBe(false);
+    // 자정을 넘김
+    expect(inQuietHours('22:00', '07:00', at(23, 59))).toBe(true);
+    expect(inQuietHours('22:00', '07:00', at(0, 0))).toBe(true);
+    expect(inQuietHours('22:00', '07:00', at(6, 59))).toBe(true);
+    expect(inQuietHours('22:00', '07:00', at(7, 0))).toBe(false);
+    expect(inQuietHours('22:00', '07:00', at(21, 59))).toBe(false);
+    for (const [a, b] of [['', ''], ['22:00', ''], ['08:00', '08:00'], ['24:00', '07:00'], ['7:00', '08:00'], ['22:60', '07:00']]) {
+      expect(inQuietHours(a, b, at(23, 0)), `${a}-${b}`).toBe(false);
+    }
+  });
+  it('quietHoursError: both empty is off; one empty, bad format, wrong type or equal times are errors', () => {
+    expect(quietHoursError('', '')).toBeNull();
+    expect(quietHoursError('22:00', '07:00')).toBeNull();
+    expect(quietHoursError('22:00', '')).toBe('set.quietBoth');
+    expect(quietHoursError('', '07:00')).toBe('set.quietBoth');
+    expect(quietHoursError('07:00', '07:00')).toBe('set.quietSame');
+    expect(quietHoursError('25:00', '07:00')).toBe('set.invalid');
+    expect(quietHoursError('22:00', '07:00:00')).toBe('set.invalid');
+    expect(quietHoursError(undefined, '07:00')).toBe('set.invalid');
+    expect(quietHoursError(1320, 420)).toBe('set.invalid');
+  });
+  it('noticeAllowed: off setting, focused window or quiet hours block every agent notice', () => {
+    const on = { notifications: true, quietStart: '22:00', quietEnd: '07:00' };
+    expect(noticeAllowed(on, false, at(12, 0))).toBe(true);
+    expect(noticeAllowed({ ...on, notifications: false }, false, at(12, 0))).toBe(false);
+    expect(noticeAllowed(on, true, at(12, 0))).toBe(false);
+    expect(noticeAllowed(on, false, at(23, 0))).toBe(false);
+    expect(noticeAllowed({ ...on, quietStart: '', quietEnd: '' }, false, at(23, 0))).toBe(true);
+  });
+  it('settings file: valid quiet hours kept, damaged values read as off', () => {
+    expect(normalizeSettings({})).toMatchObject({ quietStart: '', quietEnd: '' });
+    expect(normalizeSettings({ quietStart: '22:00', quietEnd: '07:00' })).toMatchObject({ quietStart: '22:00', quietEnd: '07:00' });
+    expect(diffFromDefaults(normalizeSettings({ quietStart: '22:00', quietEnd: '07:00' }))).toEqual({ quietStart: '22:00', quietEnd: '07:00' });
+    for (const bad of [{ quietStart: '22:00' }, { quietStart: '08:00', quietEnd: '08:00' }, { quietStart: 'x', quietEnd: '07:00' }, { quietStart: 22, quietEnd: 7 }]) {
+      expect(normalizeSettings(bad), JSON.stringify(bad)).toMatchObject({ quietStart: '', quietEnd: '' });
+    }
+  });
+  it('dialog validation: errors on the field to fix, valid values saved as given', async () => {
+    expect((await check({ ...valid, quietStart: '22:00', quietEnd: '07:00' })).values).toMatchObject({ quietStart: '22:00', quietEnd: '07:00' });
+    expect((await check(valid)).values).toMatchObject({ quietStart: '', quietEnd: '' });
+    expect(Object.keys((await check({ ...valid, quietStart: '22:00', quietEnd: '' })).errors)).toEqual(['quietEnd']);
+    expect(Object.keys((await check({ ...valid, quietStart: '', quietEnd: '07:00' })).errors)).toEqual(['quietStart']);
+    expect(Object.keys((await check({ ...valid, quietStart: '22:00', quietEnd: '99:00' })).errors)).toEqual(['quietEnd']);
+    const same = await check({ ...valid, quietStart: '08:00', quietEnd: '08:00' });
+    expect(same.values).toBeNull();
+    expect(Object.keys(same.errors)).toEqual(['quietStart']);
+    const { quietStart: _omit, ...noStart } = valid;
+    expect((await check(noStart)).errors.quietStart).toBeDefined(); // 빠지면 거부(대화상자는 항상 보냄)
+  });
+});
 
 describe('settings validation', () => {
   it('accepts defaults and existing absolute paths', async () => {

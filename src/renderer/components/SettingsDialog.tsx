@@ -82,6 +82,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   );
 
   const d = view?.defaults;
+  const quietErr = errors.quietStart ?? errors.quietEnd;
   return (
     <div class="modal" onClick={onClose}>
       <div class="modal__box settings" role="dialog" aria-modal="true" aria-label={t('settings.title')} onClick={(e) => e.stopPropagation()}>
@@ -142,6 +143,19 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                   {t('settings.notify')}
                 </label>
                 <div class="field__hint" id="hint-notifications">{t('settings.notifyHint')}</div>
+                <div class="field" role="group" aria-labelledby="lbl-quiet" aria-describedby={quietErr ? 'err-quiet' : 'hint-quiet'}>
+                  <span class="field__label" id="lbl-quiet">{t('settings.quietHours')}</span>
+                  <div class="radios">
+                    {(['quietStart', 'quietEnd'] as const).map((k) => (
+                      <label key={k} class="check">
+                        {t(k === 'quietStart' ? 'settings.quietFrom' : 'settings.quietTo')}
+                        <input type="time" name={k} value={form[k]} aria-invalid={errors[k] ? 'true' : undefined} aria-describedby={quietErr ? 'err-quiet' : 'hint-quiet'}
+                          onInput={(e) => { set(k, (e.target as HTMLInputElement).value); setErrors((x) => ({ ...x, quietStart: undefined, quietEnd: undefined })); }} />
+                      </label>
+                    ))}
+                  </div>
+                  {quietErr ? <div class="field__error" id="err-quiet" role="alert">{quietErr}</div> : <div class="field__hint" id="hint-quiet">{t('settings.quietHint')}</div>}
+                </div>
                 <div class="field" role="radiogroup" aria-label={t('settings.keepAwake')} aria-describedby="hint-keepAwake">
                   <span class="field__label">{t('settings.keepAwake')}</span>
                   <div class="radios">

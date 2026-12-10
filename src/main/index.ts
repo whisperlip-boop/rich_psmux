@@ -42,7 +42,7 @@ import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, r
 import { ensureExecShim, isWindowsPowerShell, policyBlocksShim, readExecutionPolicy } from './psmux/execShim';
 import { TabSession, type TabState } from './psmux/sessionManager';
 import { classifySessions, isAppSessionName, parseListSessions, selectRestorable, staleSessions } from './psmux/sessionName';
-import { DEFAULT_SETTINGS, leadCommandError, pushRecent, SettingsStore, validateSettings, type Settings } from './settings';
+import { DEFAULT_SETTINGS, leadCommandError, noticeAllowed, pushRecent, SettingsStore, validateSettings, type Settings } from './settings';
 import { movableSummary, moveToTrash, planTrash, trashOrder } from './trash';
 import { autoRefreshUsage, UsageTracker } from './usage';
 import { releasePageUrl, UpdateService } from './update/service';
@@ -691,7 +691,7 @@ async function settingsView(): Promise<SettingsView> {
   const s = settings.get();
   psmuxDetected ??= await resolvePsmux('');
   return {
-    values: { psmuxPath: s.psmuxPath, pwshPath: s.pwshPath, leadCommand: s.leadCommand, historyDir: s.historyDir, fontFamily: s.fontFamily, fontSize: s.fontSize, theme: s.theme, showSdkSessions: s.showSdkSessions, checkUpdatesOnStartup: s.checkUpdatesOnStartup, showInputBar: s.showInputBar, notifications: s.notifications, keepAwake: s.keepAwake },
+    values: { psmuxPath: s.psmuxPath, pwshPath: s.pwshPath, leadCommand: s.leadCommand, historyDir: s.historyDir, fontFamily: s.fontFamily, fontSize: s.fontSize, theme: s.theme, showSdkSessions: s.showSdkSessions, checkUpdatesOnStartup: s.checkUpdatesOnStartup, showInputBar: s.showInputBar, notifications: s.notifications, keepAwake: s.keepAwake, quietStart: s.quietStart, quietEnd: s.quietEnd },
     defaults: {
       psmuxDetected, historyDir: join(claudeHomeDir(), 'projects'),
       leadCommand: DEFAULT_SETTINGS.leadCommand, fontFamily: DEFAULT_SETTINGS.fontFamily, fontSize: DEFAULT_SETTINGS.fontSize,
@@ -1464,14 +1464,14 @@ function dropNotice(tabId: string): void {
 }
 
 /**
- * 에이전트 알림(렌더러가 차례 끝·승인 대기를 감지해 요청). 설정이 꺼졌거나 창이 활성이면 띄우지 않는다.
+ * 에이전트 알림(렌더러가 차례 끝·승인 대기·5분 대기 다시 알림을 요청). 설정이 꺼졌거나 방해 금지 시간이거나 창이 활성이면 띄우지 않는다.
  * 클릭하면 창을 앞으로 가져오고 렌더러에 그 탭·카드로 전환을 요청한다.
  *
  * Returns:
  *   알림을 띄웠는지.
  */
 function showAgentNotice(tabId: string, pane: string, title: string, body: string): boolean {
-  if (!settings.get().notifications || !win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return false;
+  if (!win || win.isDestroyed() || !noticeAllowed(settings.get(), win.isFocused(), new Date()) || !Notification.isSupported()) return false;
   notices.get(tabId)?.close();
   const n = new Notification({ title, body, silent: true, ...(existsSync(appIcon) ? { icon: appIcon } : {}) });
   n.on('click', () => {
