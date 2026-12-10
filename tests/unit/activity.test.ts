@@ -295,23 +295,60 @@ describe('hookRecorder 기록 형식', () => {
   // 앱 out/을 건드리지 않게 임시 폴더로 따로 묶는다
   const js = join(tmp, 'rec', 'hookRecorder.cjs');
   buildSync({ entryPoints: [join(__dirname, '../../src/hook/hookRecorder.ts')], outfile: js, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
-  const run = (flag: string[]): Record<string, unknown> => {
-    const out = join(tmp, 'rec', `ev-${flag.length}.jsonl`);
-    const input = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 'sid-1', tool_name: 'Bash', tool_use_id: 'toolu_01X', tool_input: { command: 'secret' }, cwd: 'C:\\x' });
-    execFileSync(process.execPath, [js, out, ...flag], { input, env: { ...process.env, TMUX_PANE: '%3' } });
+  const base = { hook_event_name: 'PreToolUse', session_id: 'sid-1', tool_name: 'Bash', tool_use_id: 'toolu_01X', tool_input: { command: 'secret' }, cwd: 'C:\\x' };
+  const run = (flag: string[], extra: Record<string, unknown> = {}): Record<string, unknown> => {
+    const out = join(tmp, 'rec', `ev-${flag.length}-${Object.keys(extra).length}.jsonl`);
+    execFileSync(process.execPath, [js, out, ...flag], { input: JSON.stringify({ ...base, ...extra }), env: { ...process.env, TMUX_PANE: '%3' } });
     return JSON.parse(readFileSync(out, 'utf8').trim()) as Record<string, unknown>;
   };
 
-  it('플래그 없으면 v1.0.5와 같은 필드(toolUseId 없음), 있으면 toolUseId만 더한다. 입력·경로는 어느 쪽도 기록하지 않는다', () => {
+  it('플래그 없으면 v1.0.5와 같은 필드(toolUseId 없음), 있으면 toolUseId·sub만 더한다. 입력·경로는 어느 쪽도 기록하지 않는다', () => {
     const v105 = ['t', 'event', 'sid', 'pane', 'toolName'];
     const plain = run([]);
     expect(Object.keys(plain)).toEqual(v105);
     expect(plain).toMatchObject({ event: 'PreToolUse', sid: 'sid-1', pane: '%3', toolName: 'Bash' });
     const withId = run(['--tool-use-id']);
-    expect(Object.keys(withId)).toEqual([...v105, 'toolUseId']);
+    expect(Object.keys(withId)).toEqual([...v105, 'toolUseId', 'sub']);
     expect(withId.toolUseId).toBe('toolu_01X');
+    expect(withId.sub).toBe(false);
     expect(JSON.stringify([plain, withId])).not.toMatch(/secret|C:/);
   }, 30000);
+
+  it('sub: 입력에 문자열 agent_id가 있을 때만 true, ID 자체는 남기지 않는다. 플래그 없으면 sub도 없다', () => {
+    const inSub = { agent_id: 'a1b2c3d4e5f6a7b8c', agent_type: 'general-purpose' };
+    const withId = run(['--tool-use-id'], inSub);
+    expect(withId).toMatchObject({ sub: true, agentType: 'general-purpose' });
+    expect(JSON.stringify(withId)).not.toContain(inSub.agent_id);
+    expect(run([], inSub)).not.toHaveProperty('sub');
+    expect(run(['--tool-use-id'], { agent_id: 7 }).sub).toBe(false);
+  }, 30000);
+});
+
+describe('v8-count (1.1.2 C1 측정, 임시)', () => {
+  it('대화별로 세고, 리드 Stop 뒤 서브에이전트 도구 시작·놓친 기록 의심을 따로 센다. sid는 출력하지 않는다', () => {
+    const f = join(tmp, 'v8.jsonl');
+    const L = (t: number, event: string, sub: boolean | undefined, agentType?: string, toolName?: string): string =>
+      JSON.stringify({ t, event, sid: 'sid-secret', agentType, toolName, sub });
+    writeFileSync(f, [
+      L(1, 'PreToolUse', false, 'ceo', 'Agent'),
+      L(2, 'PreToolUse', true, 'general-purpose', 'Bash'),
+      L(3, 'Stop', false, 'ceo'),
+      L(4, 'PreToolUse', true, 'general-purpose', 'Bash'),
+      L(5, 'PostToolUse', false, 'general-purpose', 'Bash'),
+      L(6, 'UserPromptSubmit', false, 'ceo'),
+      L(7, 'PreToolUse', true, 'general-purpose', 'Bash'),
+      L(8, 'Stop', undefined, 'ceo'),
+      '{broken',
+    ].join('\n'));
+    const out = execFileSync(process.execPath, [join(__dirname, '../../scripts/v8-count.mjs'), f], { encoding: 'utf8' });
+    expect(out).toMatch(/run 1: .*8 records, lead type ceo/);
+    expect(out).toContain('subagent tool starts (sub=true PreToolUse): 3');
+    expect(out).toContain('before its next prompt/tool: 1');
+    expect(out).toContain('type differs from lead): 1');
+    expect(out).toContain('records without sub (probe off or older build): 1');
+    expect(out).toContain('unreadable lines: 1');
+    expect(out).not.toContain('sid-secret');
+  });
 });
 
 describe('locateTranscript 경로 제한', () => {

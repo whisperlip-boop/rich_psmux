@@ -22,10 +22,10 @@ interface AboutDialogProps {
 
 const STATUS_LABEL: Record<Exclude<UpdateRowDto['status'], 'unknown'>, MsgKey> = {
   checking: 'about.status.checking', latest: 'about.status.latest', available: 'about.status.available',
-  pending: 'about.status.pending', notInstalled: 'about.status.notInstalled', failed: 'about.status.failed',
+  pending: 'about.status.pending', notInstalled: 'about.status.notInstalled', noRelease: 'about.status.noRelease', failed: 'about.status.failed',
 };
 /** 상태 모양(색만으로 구분하지 않는다). 확인 중은 스피너. */
-const STATUS_ICON: Partial<Record<UpdateRowDto['status'], string>> = { latest: '✓', available: '▲', pending: '◐', notInstalled: '○', failed: '✕' };
+const STATUS_ICON: Partial<Record<UpdateRowDto['status'], string>> = { latest: '✓', available: '▲', pending: '◐', notInstalled: '○', noRelease: '–', failed: '✕' };
 const CANCEL_BTN = '.modal__actions .btn-secondary';
 
 /** 세션 종료 확인 상태. n = 닫을 세션 수(조회 실패면 null), failed = 닫기 실패(취소만 남김). */

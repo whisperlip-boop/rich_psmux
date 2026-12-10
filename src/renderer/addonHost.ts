@@ -187,6 +187,31 @@ export class ActivityHub {
   }
 }
 
+/**
+ * mount 하나에 주는 창구: 공용 창구에 그 mount의 reportFailure를 더한다(공용 창구에는 탭 구분이 없어서).
+ *
+ * Args:
+ *   host: 공용 창구.
+ *   onReport: 처음 한 번만 불린다(문자열이 아니면 빈 문자열, 4 KB까지). close() 뒤의 호출은 버린다.
+ *
+ * Returns:
+ *   mount에 줄 창구와 unmount 때 부를 close.
+ */
+export function mountHost(host: AddonHost, onReport: (message: string) => void): { host: AddonHost; close(): void } {
+  let done = false;
+  return {
+    host: {
+      ...host,
+      reportFailure: (message) => {
+        if (done) return;
+        done = true;
+        onReport(typeof message === 'string' ? message.slice(0, 4096) : '');
+      },
+    },
+    close: () => { done = true; },
+  };
+}
+
 const currentTheme = (): 'light' | 'dark' => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 
 /** 리스너 묶음: 추가 기능 콜백 오류는 콘솔로만(본체 흐름은 계속). */

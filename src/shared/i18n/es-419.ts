@@ -555,4 +555,9 @@ export const es419: Dict = {
   'card.restartLead': 'Reiniciar',
   'card.resumeLead': 'Reanudar',
   'status.question': 'Esperando respuesta',
+  // TODO(i18n) 번역 대기: 업데이트 목록 '공개 릴리스 없음'(1.1.2 R4)
+  'about.status.noRelease': 'No public release',
+  // TODO(i18n) 번역 대기: 업데이트 카드 '재시작 대기' 요약(1.1.2 R5)
+  'update.cardDoneStaged': 'Update finished — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
+  'update.cardStoppedStaged': 'Update stopped — {ok} succeeded, {staged} waiting for a restart, {fail} failed',
 };

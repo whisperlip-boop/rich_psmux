@@ -46,6 +46,7 @@ const api: CtdApi = {
   subscribeActivity: (tabId, on) => ipcRenderer.send('activity:subscribe', tabId, on),
   onActivity: (cb) => on('tab:activity', cb),
   capturePane: (tabId, pane) => ipcRenderer.invoke('pane:capture', tabId, pane),
+  addonFailed: (message) => ipcRenderer.send('addon:failed', message),
   restartLead: (tabId, resume) => ipcRenderer.invoke('lead:restart', tabId, resume),
   reconnect: (tabId) => ipcRenderer.send('tab:reconnect', tabId),
   onTabState: (cb) => on('tab:state', cb),

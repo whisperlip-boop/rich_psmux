@@ -41,8 +41,12 @@ export function cardStatusText(run: UpdateRunDto | null): string {
     const k = Math.max(0, i);
     return t('update.cardRunning', { name: UPDATE_NAMES[run.steps[k].id], k: k + 1, n: run.steps.length });
   }
-  const summary = t(run.status === 'stopped' ? 'update.cardStopped' : 'update.cardDone', { ok: run.ok, fail: run.fail });
   const failedNames = run.steps.filter((s) => s.status === 'failed').map((s) => t('update.cardStepFailed', { name: UPDATE_NAMES[s.id] }));
+  // 실행 뒤 재확인 전: 성공·재시작 대기 수가 아직 정해지지 않아 요약 대신 확인 중
+  if (run.rechecking) return [...failedNames, t('about.status.checking')].join(' · ');
+  // 적용 대기 단계가 있을 때만 그 수를 넣은 문구(없으면 기존 문구 그대로)
+  const key = run.staged > 0 ? (run.status === 'stopped' ? 'update.cardStoppedStaged' : 'update.cardDoneStaged') : (run.status === 'stopped' ? 'update.cardStopped' : 'update.cardDone');
+  const summary = t(key, { ok: run.ok, staged: run.staged, fail: run.fail });
   // 실패 문구는 각각 한 마디(대문자로 시작하는 언어가 많음)라 목록 구분자(쉼표) 대신 요약 앞과 같은 · 로 잇는다
   return [...failedNames, summary].join(' · ');
 }

@@ -69,7 +69,7 @@ export class UpdateRunner {
   start(steps: readonly UpdateStepId[]): Promise<UpdateRunDto> | null {
     const list = orderSteps(steps);
     if (this.running || !list.length) return null;
-    this.cur = { status: 'running', steps: list.map((id): UpdateStepDto => ({ id, status: 'pending' })), ok: 0, fail: 0 };
+    this.cur = { status: 'running', steps: list.map((id): UpdateStepDto => ({ id, status: 'pending' })), ok: 0, staged: 0, fail: 0 };
     this.abort = new AbortController();
     this.emit();
     return this.loop(this.cur, this.abort.signal);

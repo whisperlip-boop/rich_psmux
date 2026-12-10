@@ -687,10 +687,10 @@ export function App() {
 
   /**
    * 등록한 추가 기능의 오류(mountOffice·update·setPortraitHost가 던짐): 이번 실행 동안 토글을 숨기고 모든 탭을 카드로, 오류 줄에 한 번 알린다.
-   * 사무실 탭이 여러 개면 같은 렌더에서 여러 번 불릴 수 있어 처음 한 번만 처리한다.
+   * 사무실 탭이 여러 개면 같은 렌더에서 여러 번 불릴 수 있어 처음 한 번만 처리한다. logged = reportFailure(main이 이미 한 줄 남김).
    */
-  const failAddon = (e: unknown): void => {
-    console.error(`addon failed, cards only until restart: ${e instanceof Error ? e.message : String(e)}`);
+  const failAddon = (e: unknown, logged = false): void => {
+    if (!logged) console.error(`addon failed, cards only until restart: ${e instanceof Error ? e.message : String(e)}`);
     if (addonFailed.current) return;
     addonFailed.current = true;
     setError((live.current.addonLabels ?? LABELS_EN).failed);

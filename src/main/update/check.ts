@@ -2,7 +2,7 @@
 // 원칙: 확실하지 않으면 '최신'이라고 하지 않는다. 해석할 수 없는 출력·예상 밖 종료 코드는 모두 확인 실패.
 // winget 출력은 표시 언어에 따라 머리글·안내 문장이 바뀌므로 문장은 읽지 않고 Id 행의 버전 토큰과 종료 코드만 본다.
 
-import type { UpdateFailReason, UpdateRowStatus } from '../../shared/api';
+import type { UpdateFailReason, UpdateRowDto, UpdateRowStatus, UpdateRunDto, UpdateStepId } from '../../shared/api';
 
 /** 행 하나의 확인 결과(이름 없는 부분 행). */
 export interface CheckResult {
@@ -187,9 +187,44 @@ export function parseGithubLatest(body: unknown): string | null {
   return normalizeVersion(o.tag_name);
 }
 
-/** HTTP 상태 → 실패 사유. GitHub 비인증 한도 초과는 403·429. */
+/** HTTP 상태 → 실패 사유. GitHub 비인증 한도 초과는 403·429. 404는 비공개 저장소·릴리스 없음(서버 응답이라 오프라인 판단에 넣지 않음). */
 export function httpFailReason(status: number): UpdateFailReason {
-  return status === 403 || status === 429 ? 'rateLimited' : 'network';
+  return status === 403 || status === 429 ? 'rateLimited' : status === 404 ? 'notFound' : 'network';
+}
+
+/**
+ * 끝난 실행의 성공 단계 중 재확인에서 적용 대기로 남은 단계를 고른다(prev를 고쳐 돌려준다).
+ * pending이면 대기, 최신·업데이트 가능·미설치면 대기 아님, 확인 실패·확인 중이면 이전 판단을 유지한다(재확인 실패로 성공이 되지 않게).
+ */
+export function markStaged(run: UpdateRunDto | null, rows: readonly UpdateRowDto[], prev: Set<UpdateStepId>): Set<UpdateStepId> {
+  if (!run || run.status === 'running') return prev;
+  for (const s of run.steps) {
+    if (s.status !== 'ok') continue;
+    const st = rows.find((r) => r.id === s.id)?.status;
+    if (st === 'pending') prev.add(s.id);
+    else if (st === 'latest' || st === 'available' || st === 'notInstalled') prev.delete(s.id);
+  }
+  return prev;
+}
+
+/**
+ * 실행 요약에 적용 대기 수를 반영한다: 대기 단계는 ok에서 빼서 staged로.
+ * rechecking(실행 뒤 재확인 전)이고 적용 대기가 될 수 있는 단계(pending 행은 PowerShell 7뿐)가 성공했으면 rechecking 표시를 붙인다.
+ */
+export function withStaged(run: UpdateRunDto | null, staged: ReadonlySet<UpdateStepId>, rechecking = false): UpdateRunDto | null {
+  if (!run) return null;
+  const n = run.steps.filter((s) => s.status === 'ok' && staged.has(s.id)).length;
+  const hold = rechecking && run.status !== 'running' && run.steps.some((s) => s.id === 'pwsh' && s.status === 'ok');
+  return { ...run, ok: run.ok - n, staged: n, ...(hold ? { rechecking: true } : {}) };
+}
+
+/**
+ * 외부 조회 실패 → 행 결과. notFound는 noRelease가 true인 행(비공개일 수 있는 추가 기능 저장소)에서만 "공개 릴리스 없음",
+ * 그 밖(앱 저장소·npm)의 404는 설정·저장소 이상이므로 확인 실패(unexpected)로 남긴다. 나머지 사유는 그대로 확인 실패.
+ */
+export function fetchFail(reason: UpdateFailReason, installed: string | null = null, noRelease = false): CheckResult {
+  if (reason !== 'notFound') return failed(reason, installed);
+  return noRelease ? { installed, latest: null, status: 'noRelease' } : failed('unexpected', installed);
 }
 
 /** 네트워크 계열 실패(오프라인·시간 초과)인지. rate limit·형식 오류는 서버가 응답했으므로 아니다. */

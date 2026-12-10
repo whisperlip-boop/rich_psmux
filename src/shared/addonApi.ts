@@ -74,4 +74,12 @@ export interface AddonHost {
   selectTab(tabId: string): void;
   /** 팀원 종료 요청(main이 확인 창을 띄움). */
   requestStop(tabId: string, pane: string, name: string): Promise<boolean>;
+  /**
+   * 추가 기능이 스스로 멈췄음을 알린다(1.1.2+, 없으면 다음 update 때 카드로: 호출 전 존재 확인). 곧바로 카드 보기로 돌아가
+   * labels().failed를 한 번 보이고 로그에 `addon <id> failed: <message>` 한 줄(≤300자, 제어 문자 제거)을 남긴다. mount당 한 번만.
+   *
+   * Args:
+   *   message: 이미 가린 오류 문구(본문·꼬리·질문 텍스트 없이).
+   */
+  reportFailure?(message: string): void;
 }

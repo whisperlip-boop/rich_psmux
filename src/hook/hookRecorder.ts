@@ -2,7 +2,7 @@
 // 본문(prompt, tool_input, last_assistant_message)·경로(transcript_path, cwd)는 기록하지 않는다.
 // stdout에는 아무것도 쓰지 않는다(hook 결정을 내리지 않음 = Claude Code 기본 동작 유지).
 // 사용: <node|electron(ELECTRON_RUN_AS_NODE=1)> hookRecorder.js <출력 파일> [--tool-use-id]
-// --tool-use-id: 사무실 보기 추가 기능이 있을 때만 붙는다(없으면 기록 형식이 v1.0.5와 같아야 함).
+// --tool-use-id: 사무실 보기 추가 기능이 있을 때만 붙는다(없으면 기록 형식이 v1.0.5와 같아야 함). 이때만 sub(서브에이전트 여부)도 남긴다.
 
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -29,6 +29,8 @@ process.stdin.on('end', () => {
       toolName: s('tool_name'),
       // 도구 호출 ID(내용 아님). 형식이 다르면 남기지 않는다
       toolUseId: withToolUseId && typeof j.tool_use_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(j.tool_use_id) ? j.tool_use_id : undefined,
+      // 서브에이전트 안에서 난 hook인지(agent_id는 그때만 문자열, 실측 2.1.341). ID 자체는 기록하지 않는다
+      sub: withToolUseId ? typeof j.agent_id === 'string' : undefined,
     };
     try {
       mkdirSync(dirname(out), { recursive: true });

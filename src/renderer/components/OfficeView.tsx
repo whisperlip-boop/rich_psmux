@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import type { AddonDef, AddonHost, AddonLabels, OfficeInstance } from '../../shared/addonApi';
 import type { TabStateDto } from '../../shared/api';
+import { mountHost } from '../addonHost';
 import { agentStatus, foldActivity, type ActivityMap } from '../agentStatus';
 import { t } from '../i18n';
 import { safeIpc } from '../ipc';
@@ -28,8 +29,8 @@ interface OfficeViewProps {
   onUi: (ui: TabUi) => void;
   /** 이 탭이 보이는 탭인지(추가 기능은 숨겨진 탭의 애니메이션을 멈춘다). */
   visible: boolean;
-  /** 추가 기능 오류(mountOffice·update가 던짐): App이 카드 보기로 돌아간다. */
-  onFail: (e: unknown) => void;
+  /** 추가 기능 오류(mountOffice·update가 던짐, 또는 reportFailure = logged true): App이 카드 보기로 돌아간다. */
+  onFail: (e: unknown, logged?: boolean) => void;
   onInfo: (pane: string) => void;
   banner: string | null;
   onDismissBanner: () => void;
@@ -76,13 +77,20 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    // 추가 기능이 스스로 알린 실패: 로그 한 줄은 main이(문구 정리), 카드 전환·실패 문구는 App이
+    const mh = mountHost(host, (message) => {
+      window.ctd.addonFailed(message);
+      failRef.current(null, true);
+    });
     try {
-      inst.current = def.mountOffice(el, { tabId: tab.tabId, host });
+      inst.current = def.mountOffice(el, { tabId: tab.tabId, host: mh.host });
     } catch (e) {
+      mh.close();
       failRef.current(e);
       return;
     }
     return () => {
+      mh.close();
       const i = inst.current;
       inst.current = null;
       try {

@@ -11,7 +11,7 @@ import { claudeInvocation, runClaude } from '../auth';
 import { killProcessTree } from '../history/procKill';
 import { errMsg, log } from '../logger';
 import { cleanEnv } from '../psmux/env';
-import { failed, httpFailReason, judge, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList, stagedPending, withTimeout, type CheckResult } from './check';
+import { failed, fetchFail, httpFailReason, judge, markStaged, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList, stagedPending, withStaged, withTimeout, type CheckResult } from './check';
 import { ABORT_GRACE_MS, NEEDS_SESSION_CLOSE, orderSteps, UpdateRunner } from './runner';
 
 /** 항목별 확인 시간 제한(D9). */
@@ -86,7 +86,7 @@ interface CacheFile {
 }
 
 // pending은 받지 않는다(캐시 전체 무효): PowerShell 창을 모두 닫으면(앱 재시작 포함) 바뀌는 상태라 시작 시 다시 확인해야 한다
-const STATUSES = new Set(['latest', 'available', 'notInstalled', 'failed']);
+const STATUSES = new Set(['latest', 'available', 'notInstalled', 'noRelease', 'failed']);
 const REASONS = new Set(['timeout', 'network', 'rateLimited', 'wingetMissing', 'unexpected']);
 const strOrNull = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length <= 64);
 
@@ -125,6 +125,10 @@ export class UpdateService {
   private claudeUpdated = false;
   /** pwsh 단계가 성공했는데도 설치 버전이 안 바뀐(등록 대기) 실행 전 설치 버전. 메모리에만 둔다(재시작 뒤에는 폴더 확인이 맡는다). */
   private pwshStagedFrom: string | null = null;
+  /** 마지막 실행에서 종료 코드 0이었지만 재확인에서 적용 대기로 남은 단계(요약의 staged). 실행 시작 때 비운다. */
+  private stagedSteps = new Set<UpdateStepId>();
+  /** 실행 시작부터 실행 뒤 재확인이 끝날 때까지(그동안 요약의 성공 수를 확정하지 않는다). */
+  private recheckPending = false;
   private startupAvailable: number | null = null;
   /** 세션을 닫는 중이거나 psmux·pwsh 단계가 있는 실행 중: psmux를 실행하는 기능(새 세션·목록 조회 등)을 막는다. */
   private lockSessions = false;
@@ -171,7 +175,7 @@ export class UpdateService {
   state(): UpdateStateDto {
     return {
       rows: this.rows.map((r) => ({ ...r })), checking: this.checking !== null, starting: this.starting, checkedAt: this.checkedAt,
-      run: this.runner.state(), claudeUpdated: this.claudeUpdated, startupAvailable: this.startupAvailable,
+      run: withStaged(this.runner.state(), this.stagedSteps, this.recheckPending), claudeUpdated: this.claudeUpdated, startupAvailable: this.startupAvailable,
     };
   }
 
@@ -233,7 +237,7 @@ export class UpdateService {
       };
       const jobs: Record<UpdateItemId, () => Promise<CheckResult>> = {
         app: () => this.checkRelease(github, this.deps.appVersion),
-        pixel: () => this.checkRelease(fetchJson(releasesApi(ADDON_REPO.pixel), { Accept: 'application/vnd.github+json' }, this.deps.fetchImpl), addon!.version),
+        pixel: () => this.checkRelease(fetchJson(releasesApi(ADDON_REPO.pixel), { Accept: 'application/vnd.github+json' }, this.deps.fetchImpl), addon!.version, true),
         pwsh: () => wingetJob('pwsh'), psmux: () => wingetJob('psmux'), claude: () => this.checkClaude(npm),
       };
       // 설치 버전을 이미 아는 행(앱·추가 기능): 확인이 실패해도 표시
@@ -254,6 +258,9 @@ export class UpdateService {
         this.emit();
       }));
       this.checkedAt = Date.now();
+      const before = this.stagedSteps.size;
+      markStaged(this.runner.state(), this.rows, this.stagedSteps);
+      if (this.stagedSteps.size !== before) log('info', `update run: staged after recheck [${[...this.stagedSteps].join(', ')}]`);
       this.writeCache();
       return this.state();
     })().finally(() => {
@@ -296,6 +303,8 @@ export class UpdateService {
         }
       }
       this.claudeUpdated = false;
+      this.stagedSteps.clear();
+      this.recheckPending = true;
       if (steps.includes('pwsh')) this.pwshStagedFrom = null; // pwsh 단계가 없는 실행은 표식을 건드리지 않는다
       log('info', `update run start: ${steps.join(' → ')}`);
       const done = this.runner.start(steps);
@@ -307,6 +316,7 @@ export class UpdateService {
       void done.then((run) => this.finish(run), (e: unknown) => {
         log('error', `update run failed: ${errMsg(e)}`);
         this.lockSessions = false;
+        this.recheckPending = false;
         this.emit();
       });
       return { ok: true };
@@ -333,7 +343,10 @@ export class UpdateService {
     }
     log('info', `update run ${run.status}: ok=${run.ok} fail=${run.fail} [${run.steps.map((s) => `${s.id}:${s.status}`).join(', ')}]`);
     this.emit();
-    void this.check().catch((e: unknown) => log('warn', `update recheck failed: ${errMsg(e)}`));
+    void this.check().catch((e: unknown) => log('warn', `update recheck failed: ${errMsg(e)}`)).finally(() => {
+      this.recheckPending = false;
+      this.emit();
+    });
   }
 
   private countAvailable(): number {
@@ -351,9 +364,10 @@ export class UpdateService {
   // --- 확인 ---
 
   /** GitHub 최신 릴리스와 설치 버전 비교(앱·추가 기능 행). */
-  private async checkRelease(github: Promise<FetchResult>, installed: string): Promise<CheckResult> {
+  /** noRelease: 404를 "공개 릴리스 없음"으로(비공개일 수 있는 추가 기능 저장소만). */
+  private async checkRelease(github: Promise<FetchResult>, installed: string, noRelease = false): Promise<CheckResult> {
     const r = await github;
-    if ('fail' in r) return failed(r.fail, installed);
+    if ('fail' in r) return fetchFail(r.fail, installed, noRelease);
     const latest = parseGithubLatest(r.body);
     return latest === null ? failed('unexpected', installed) : judge(installed, latest);
   }
@@ -405,7 +419,7 @@ export class UpdateService {
     const latest = 'fail' in remote ? null : parseNpmLatest(remote.body);
     // 미설치여도 최신 버전을 알면 보여 준다
     if (installed === null) return { installed: null, latest, status: 'notInstalled' };
-    if ('fail' in remote) return failed(remote.fail, installed);
+    if ('fail' in remote) return fetchFail(remote.fail, installed);
     return judge(installed, latest);
   }
 

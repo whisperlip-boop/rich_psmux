@@ -130,6 +130,18 @@ export function addonDto(a: LoadedAddon): AddonDto {
   return { id: a.manifest.id, name: a.manifest.name, version: a.manifest.version, entryUrl: url(a.manifest.entry), styleUrl: a.manifest.style ? url(a.manifest.style) : null };
 }
 
+/** reportFailure 로그 한 줄 최대 길이(시각·수준 머리 제외). */
+export const FAIL_LINE_MAX = 300;
+
+/**
+ * 추가 기능 실패 알림(reportFailure)의 로그 한 줄. 문구는 추가 기능이 준 값이라 믿지 않는다:
+ * 제어 문자·줄 구분 문자·양방향 제어 문자(로그 줄을 보이는 순서로 뒤집지 않게)는 공백으로, 문자열이 아니거나 비면 "(no message)", 줄 전체를 FAIL_LINE_MAX자로 자른다.
+ */
+export function addonFailLine(id: string, message: unknown): string {
+  const m = typeof message === 'string' ? message.slice(0, 4 * FAIL_LINE_MAX).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').trim() : '';
+  return `addon ${id} failed: ${m || '(no message)'}`.slice(0, FAIL_LINE_MAX).replace(/[\uD800-\uDBFF]$/, '');
+}
+
 /**
  * rpaddon:// 요청 주소를 내줄 파일 경로로. manifest의 entry·style과 정확히 같은 이름만 허용한다(그 밖·.. ·인코딩·하위 폴더는 null).
  *

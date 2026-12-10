@@ -7,9 +7,9 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-import type { UpdateRunDto, UpdateStepId } from '../../src/shared/api';
+import type { UpdateRowDto, UpdateRunDto, UpdateStepId } from '../../src/shared/api';
 import {
-  compareVersions, httpFailReason, isNetworkFail, judge, normalizeVersion, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList,
+  compareVersions, fetchFail, httpFailReason, isNetworkFail, markStaged, withStaged, judge, normalizeVersion, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList,
   stagedPending, WINGET_NO_APPLICATIONS_FOUND, withTimeout,
 } from '../../src/main/update/check';
 import { orderSteps, settleAfterAbort, UpdateRunner } from '../../src/main/update/runner';
@@ -170,11 +170,16 @@ describe('claude --version·npm·GitHub 응답', () => {
     expect(parseGithubLatest('v1.0.0')).toBeNull();
   });
 
-  it('HTTP 403·429는 rate limit, 그 밖은 network', () => {
+  it('HTTP 403·429는 rate limit, 404는 notFound(공개 릴리스 없음, 오프라인 판단 제외), 그 밖은 network', () => {
     expect(httpFailReason(403)).toBe('rateLimited');
     expect(httpFailReason(429)).toBe('rateLimited');
-    expect(httpFailReason(404)).toBe('network');
+    expect(httpFailReason(404)).toBe('notFound');
     expect(httpFailReason(500)).toBe('network');
+    expect(isNetworkFail('notFound')).toBe(false);
+    expect(fetchFail('notFound', '1.0.0', true)).toEqual({ installed: '1.0.0', latest: null, status: 'noRelease' });
+    // 추가 기능 저장소가 아닌 404(앱 저장소·npm)는 설정·저장소 이상: 확인 실패로 남긴다
+    expect(fetchFail('notFound', '1.0.0')).toEqual({ installed: '1.0.0', latest: null, status: 'failed', reason: 'unexpected' });
+    expect(fetchFail('network', '1.0.0')).toEqual({ installed: '1.0.0', latest: null, status: 'failed', reason: 'network' });
   });
 
   it('withTimeout: 늦으면 timeout 결과, 빠르면 원래 결과', async () => {
@@ -198,6 +203,11 @@ describe('캐시 검증', () => {
     { id: 'claude', installed: null, latest: '2.1.317', status: 'notInstalled' },
   ];
   const now = 1_800_000_000_000;
+
+  it('공개 릴리스 없음(noRelease) 행도 캐시에서 읽는다', () => {
+    const px = { id: 'pixel', name: 'Pixel', installed: '1.0.0', latest: null, status: 'noRelease' };
+    expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [...rows, px] }, '1.0.0', now)?.rows[1]).toEqual(px);
+  });
 
   it('24시간 안·같은 앱 버전이면 행 순서대로 읽는다', () => {
     const c = parseCache({ v: 1, checkedAt: now - 1000, appVersion: '1.0.0', rows: [...rows].reverse() }, '1.0.0', now);
@@ -226,6 +236,28 @@ describe('캐시 검증', () => {
     // 이름은 추가 기능 행만, 빈 이름 거부
     expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [...rows, { ...px, name: ' ' }] }, '1.0.0', now)).toBeNull();
     expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [{ ...rows[0], name: 'Evil' }, ...rows.slice(1)] }, '1.0.0', now)).toBeNull();
+  });
+});
+
+describe('적용 대기 단계 세기(R5)', () => {
+  const run: UpdateRunDto = { status: 'done', steps: [{ id: 'psmux', status: 'ok' }, { id: 'pwsh', status: 'ok' }], ok: 2, staged: 0, fail: 0 };
+  const rowsWith = (pwsh: UpdateRowDto['status']): UpdateRowDto[] => [{ id: 'psmux', installed: '1', latest: '1', status: 'latest' }, { id: 'pwsh', installed: '7', latest: '8', status: pwsh }];
+  it('pending은 대기, 확인 실패는 이전 판단 유지, 최신이면 대기 해제. 실행 중·실행 없음은 그대로', () => {
+    const set = new Set<UpdateStepId>();
+    expect([...markStaged(run, rowsWith('pending'), set)]).toEqual(['pwsh']);
+    expect([...markStaged(run, rowsWith('failed'), set)]).toEqual(['pwsh']);
+    expect(withStaged(run, set)).toMatchObject({ ok: 1, staged: 1, fail: 0 });
+    expect([...markStaged(run, rowsWith('latest'), set)]).toEqual([]);
+    expect(withStaged(run, set)).toMatchObject({ ok: 2, staged: 0 });
+    expect([...markStaged({ ...run, status: 'running' }, rowsWith('pending'), set)]).toEqual([]);
+    expect(withStaged(null, set)).toBeNull();
+  });
+  it('실행 뒤 재확인 전에는 PowerShell 7 단계가 성공한 실행에만 rechecking을 붙인다', () => {
+    const set = new Set<UpdateStepId>();
+    expect(withStaged(run, set, true)).toMatchObject({ rechecking: true });
+    expect(withStaged(run, set, false)).not.toHaveProperty('rechecking');
+    expect(withStaged({ ...run, steps: [{ id: 'psmux', status: 'ok' }, { id: 'pwsh', status: 'failed' }] }, set, true)).not.toHaveProperty('rechecking');
+    expect(withStaged({ ...run, status: 'running' }, set, true)).not.toHaveProperty('rechecking');
   });
 });
 
@@ -560,6 +592,17 @@ X ${id} ${rest}
       expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('available');
     });
 
+    it('단계 성공인데 재확인에서 pending → 요약은 성공이 아니라 재시작 대기(staged)로 센다', async () => {
+      const svc = pwshService(() => winRowOf('7.7.0.0', '7.7.1.0'));
+      const run: UpdateRunDto = { status: 'done', steps: [{ id: 'claude', status: 'failed' }, { id: 'pwsh', status: 'ok' }], ok: 1, staged: 0, fail: 1 };
+      // 실제 실행 대신 끝난 실행을 runner에 둔다(state().run은 runner 값)
+      (svc as unknown as { runner: { cur: UpdateRunDto } }).runner.cur = run;
+      (svc as unknown as { finish: (r: unknown) => void }).finish(run);
+      await vi.waitFor(() => expect(svc.state().checking).toBe(false));
+      expect(pwshRow(svc)?.status).toBe('pending');
+      expect(svc.state().run).toMatchObject({ ok: 0, staged: 1, fail: 1 });
+    });
+
     it('단계 실패 + 설치 버전 그대로 → 업데이트 가능 그대로', async () => {
       const svc = pwshService(() => winRowOf('7.7.0.0', '7.7.1.0'));
       await finishWith(svc, 'failed');
@@ -679,20 +722,21 @@ X ${id} ${rest}
     expect(svc.state().rows.find((r) => r.id === 'pwsh')?.status).toBe('unknown');
   });
 
-  it('Pixel: 설치가 최신 릴리스보다 높으면 최신, Pixel 저장소만 404·403이면 그 행만 실패(network·rateLimited)', async () => {
+  it('Pixel: 설치가 최신 릴리스보다 높으면 최신, Pixel 저장소만 404면 그 행만 공개 릴리스 없음, 403이면 그 행만 실패(rateLimited)', async () => {
     const one = service(async () => true, {
       addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.1.0' }),
       fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': '1.0.0', 'whisperlip-boop/pixel_psmux': 'v1.0.1' }),
     });
     expect((await one.check()).rows[1]).toMatchObject({ id: 'pixel', installed: '1.1.0', latest: '1.0.1', status: 'latest' });
-    for (const [code, reason] of [[404, 'network'], [403, 'rateLimited']] as const) {
+    for (const [code, want] of [[404, { status: 'noRelease' }], [403, { status: 'failed', reason: 'rateLimited' }]] as const) {
       const fetchImpl = (async (url: string) => (String(url).includes('/pixel_psmux/')
         ? new Response('{}', { status: code })
         : new Response(JSON.stringify(String(url).includes('github') ? { tag_name: 'v1.0.0' } : { version: '2.1.317' })))) as unknown as typeof fetch;
       const svc = service(async () => true, { addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.0' }), fetchImpl });
       const st = await svc.check();
       expect(st.rows[0]).toMatchObject({ id: 'app', status: 'latest' });
-      expect(st.rows[1]).toMatchObject({ id: 'pixel', status: 'failed', reason, installed: '1.0.0' });
+      expect(st.rows[1]).toMatchObject({ id: 'pixel', ...want, installed: '1.0.0' });
+      if (code === 404) expect(st.rows[1]).not.toHaveProperty('reason');
     }
   });
 

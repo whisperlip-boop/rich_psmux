@@ -6,10 +6,10 @@ import { join } from 'node:path';
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { addonDto, addonFilePath, fileInside, loadAddon, serveAddon, validateManifest, type LoadedAddon } from '../../src/main/addons';
-import { ADDON_API_VERSION } from '../../src/shared/addonApi';
+import { addonDto, addonFailLine, addonFilePath, FAIL_LINE_MAX, fileInside, loadAddon, serveAddon, validateManifest, type LoadedAddon } from '../../src/main/addons';
+import { ADDON_API_VERSION, type AddonHost } from '../../src/shared/addonApi';
 import type { AddonDto } from '../../src/shared/api';
-import { isAddonDef, LABELS_EN, LOAD_SAFETY_TIMEOUT_MS, loadAddonScript, resolveLabels } from '../../src/renderer/addonHost';
+import { isAddonDef, LABELS_EN, LOAD_SAFETY_TIMEOUT_MS, loadAddonScript, mountHost, resolveLabels } from '../../src/renderer/addonHost';
 import { DEFAULT_TAB_UI, DOCK_DEFAULT_ROWS, DOCK_MIN_ROWS, dockExtra, dockHeight, dockMinHeight, dockTarget, MAX_DOCK_H, normalizeDockH, officeShown } from '../../src/renderer/layout';
 import { normalizeSavedTabUi, toSavedTabUi } from '../../src/renderer/tabs';
 
@@ -175,6 +175,36 @@ describe('add-on registration checks (renderer)', () => {
     let got = '';
     resolveLabels({ labels: (lang) => { got = lang; return {} as never; } }, 'ja');
     expect(got).toBe('ja');
+  });
+});
+
+describe('reportFailure (1.1.2, R2)', () => {
+  it('mountHost: first call only, non-string → empty, ignored after close, other host members kept', () => {
+    const base = { lang: () => 'ko' } as unknown as AddonHost;
+    const got: string[] = [];
+    const a = mountHost(base, (m) => got.push(m));
+    expect(a.host.lang()).toBe('ko');
+    a.host.reportFailure?.('boom');
+    a.host.reportFailure?.('again');
+    const b = mountHost(base, (m) => got.push(m));
+    b.host.reportFailure?.(42 as never);
+    const c = mountHost(base, (m) => got.push(m));
+    c.close();
+    c.host.reportFailure?.('late');
+    expect(got).toEqual(['boom', '']);
+    expect(base).not.toHaveProperty('reportFailure');
+  });
+  it('addonFailLine: one line, control and line-separator characters removed, at most 300 characters', () => {
+    expect(addonFailLine('pixel', 'tick failed')).toBe('addon pixel failed: tick failed');
+    expect(addonFailLine('pixel', 'a\nb\r\n\tc\x1b[31m\u2028d\x85')).toBe('addon pixel failed: a b c [31m d');
+    expect(addonFailLine('pixel', 'a\u202eb\u2066c\u2069d')).toBe('addon pixel failed: a b c d');
+    expect(addonFailLine('pixel', 7)).toBe('addon pixel failed: (no message)');
+    expect(addonFailLine('pixel', ' \n ')).toBe('addon pixel failed: (no message)');
+    const long = addonFailLine('pixel', 'x'.repeat(5000));
+    expect(long).toHaveLength(FAIL_LINE_MAX);
+    expect(long.startsWith('addon pixel failed: x')).toBe(true);
+    // 자른 끝에 짝 잃은 서로게이트를 남기지 않는다
+    expect(addonFailLine('pixel', `${'x'.repeat(279)}😀`)).toHaveLength(FAIL_LINE_MAX - 1);
   });
 });
 

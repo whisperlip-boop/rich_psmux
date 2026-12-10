@@ -16,7 +16,7 @@ import { getLang, isLang, langFromLocales, msg, resolveMsg, setLang, tr, type La
 import { SESSION_ID_RE } from '../shared/ids';
 import { CONTENT_QUERY_MAX, CONTENT_QUERY_MIN } from '../shared/search';
 import { ActivityFeed } from './activity/feed';
-import { ADDON_SCHEME, addonDto, loadAddon, serveAddon } from './addons';
+import { ADDON_SCHEME, addonDto, addonFailLine, loadAddon, serveAddon } from './addons';
 import { listMetaSessions, readSessionMeta, removeSessionFiles, UiStateStore, type SessionMeta } from './appData';
 import { listAgents } from './agentsScan';
 import { AuthCache, type AuthCheckResult } from './authCache';
@@ -1785,6 +1785,14 @@ function registerIpc(): void {
     ipcMain.handle('pane:capture', async (_e, tabId: unknown, pane: unknown) => {
       const t = tabOf(tabId);
       return t && isPane(pane) ? t.captureText(pane) : null;
+    });
+    // 실행당 한 줄: 추가 기능 코드는 window.ctd를 직접 부를 수 있어 렌더러 쪽 mount당 한 번(mountHost)은 경계가 아니다.
+    // 첫 알림이 이미 모든 탭을 이번 실행 동안 카드로 바꾸므로 그 뒤 알림은 버린다
+    let failLogged = false;
+    ipcMain.on('addon:failed', (_e: IpcMainEvent, message: unknown) => {
+      if (failLogged) return;
+      failLogged = true;
+      log('error', addonFailLine(addon.manifest.id, message));
     });
   }
   ipcMain.handle('pane:info', (_e, tabId: unknown, pane: unknown) => {

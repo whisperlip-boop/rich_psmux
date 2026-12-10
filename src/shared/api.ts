@@ -342,10 +342,10 @@ export type UpdateItemId = 'app' | 'pixel' | 'pwsh' | 'psmux' | 'claude';
 export type UpdateReleaseId = 'app' | 'pixel';
 /** 업데이트 실행 단계(실행 순서 고정: claude → psmux → pwsh). app은 릴리스 페이지만 연다. */
 export type UpdateStepId = 'claude' | 'psmux' | 'pwsh';
-/** 행 상태: 확인 전 / 확인 중 / 최신 / 업데이트 가능 / 설치됨·적용 대기(PowerShell 7 MSIX, 창을 모두 닫으면 완료) / 미설치 / 확인 실패. */
-export type UpdateRowStatus = 'unknown' | 'checking' | 'latest' | 'available' | 'pending' | 'notInstalled' | 'failed';
-/** 확인 실패 사유(렌더러가 about.reason.*로 번역). */
-export type UpdateFailReason = 'timeout' | 'network' | 'rateLimited' | 'wingetMissing' | 'unexpected';
+/** 행 상태: 확인 전 / 확인 중 / 최신 / 업데이트 가능 / 설치됨·적용 대기(PowerShell 7 MSIX, 창을 모두 닫으면 완료) / 미설치 / 공개 릴리스 없음(404, 실패 아님) / 확인 실패. */
+export type UpdateRowStatus = 'unknown' | 'checking' | 'latest' | 'available' | 'pending' | 'notInstalled' | 'noRelease' | 'failed';
+/** 확인 실패 사유(렌더러가 about.reason.*로 번역). notFound(HTTP 404)는 조회 결과에만 있고 행에는 noRelease 상태로 간다(fetchFail). */
+export type UpdateFailReason = 'timeout' | 'network' | 'rateLimited' | 'wingetMissing' | 'unexpected' | 'notFound';
 
 /** 업데이트 표 한 행. 버전이 없으면 null(— 표시). */
 export interface UpdateRowDto {
@@ -368,8 +368,13 @@ export interface UpdateStepDto {
 export interface UpdateRunDto {
   status: 'running' | 'done' | 'stopped';
   steps: UpdateStepDto[];
+  /** 종료 코드 0인 단계 중 재확인에서 적용 대기(pending)가 아닌 것. */
   ok: number;
+  /** 종료 코드 0이지만 재확인에서 행이 적용 대기(pending)로 남은 단계(재시작 뒤 완료). ok와 겹치지 않는다. */
+  staged: number;
   fail: number;
+  /** 끝났지만 실행 뒤 재확인이 아직 staged를 정하지 못함(PowerShell 7 단계 성공 시만). 이 동안 요약 대신 확인 중을 보인다. */
+  rechecking?: boolean;
 }
 
 /** 업데이트 확인·실행 상태(main이 가진 값, 대화상자를 닫았다 열어도 유지). */
@@ -439,6 +444,8 @@ export interface CtdApi {
   onActivity(cb: (tabId: string, events: ActivityEvent[], replay: boolean) => void): Unsub;
   /** 사무실 보기: 칸에 보이는 화면(일반 텍스트, 마지막 60줄). 실패·시간 초과면 null. */
   capturePane(tabId: string, pane: string): Promise<string | null>;
+  /** 사무실 보기: 추가 기능 실패 알림(reportFailure)을 app.log 한 줄로(main이 문구를 정리). */
+  addonFailed(message: string): void;
   /** 끝난 리드를 같은 칸·폴더에서 다시 실행(resume=true면 -r). 리드가 끝난 상태가 아니면 false. */
   restartLead(tabId: string, resume: boolean): Promise<boolean>;
   reconnect(tabId: string): void;
