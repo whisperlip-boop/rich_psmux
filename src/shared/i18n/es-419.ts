@@ -553,4 +553,5 @@ export const es419: Dict = {
   'card.leadExited': 'Claude Code se cerró',
   'card.restartLead': 'Reiniciar',
   'card.resumeLead': 'Reanudar',
+  'status.question': 'Esperando respuesta',
 };

@@ -220,7 +220,7 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .sdot--working { background: var(--st-working); }
 .sdot--idle { border: 1.5px solid var(--st-idle); }
 .sdot--detached { border: 1.5px solid var(--st-detached); background: linear-gradient(90deg, var(--st-detached) 50%, transparent 50%); }
-.sdot--approval { width: 12px; height: 12px; background: var(--st-approval); color: #FFFFFF; }
+.sdot--approval, .sdot--question { width: 12px; height: 12px; background: var(--st-approval); color: #FFFFFF; }
 .sdot--disconnected { width: 12px; height: 12px; border-radius: 0; color: var(--st-disconnected); font-size: 11px; }
 
 .error-banner { background: var(--danger-subtle); color: var(--danger); padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
@@ -312,9 +312,35 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .office__handle:hover::after, .office__handle:focus-visible::after, [data-splitting] > .office__handle::after { opacity: 1; }
 .office__handle:focus-visible { outline: none; }
 .office__dock-body { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 0 8px 8px; }
-/* 배너가 더한 높이(--dock-extra)는 빼서 배너가 떠도 초상화 배율이 그대로 */
-.office__portrait { flex: none; align-self: flex-start; width: 112px; height: calc(100% - var(--dock-extra, 0px)); min-height: 0; overflow: hidden; }
+/* 왼쪽 열(초상화 + 상태 카드). 배너가 더한 높이(--dock-extra)는 빼서 배너가 떠도 카드가 나타났다 사라지지 않게 */
+.office__side { flex: none; align-self: flex-start; display: flex; flex-direction: column; gap: 8px; width: 112px; height: calc(100% - var(--dock-extra, 0px)); min-height: 0; overflow: hidden; container-type: size; }
+/* 초상화 자리 고정 56×124: 추가 기능의 정수 배율이 16줄 기본의 절반(⌊k/2⌋)이 되고 하단 높이를 따라 바뀌지 않는다. 124 = 가장 큰 crop(13×31, 토끼 옷)이 dpr 1~3.5 Windows 배율에서 128과 같은 k를 받는 최소 높이 */
+.office__portrait { flex: none; align-self: center; width: 56px; height: 124px; overflow: hidden; }
 .office__portrait:empty { display: none; }
+/* 추가 기능은 그림을 자리 가운데에 둔다: 위로 붙인다(자리 크기는 그대로라 배율 불변). 추가 기능 스타일이 app.css 뒤에 붙으므로 선택자 2단계로 이긴다 */
+.office__side .office__portrait > * { align-items: flex-start; }
+/* 상태 카드가 없으면(재기 전·칸 없음, 칸이 사라진 뒤 남은 초상화 포함) 열과 간격을 통째로 숨긴다. 칸이 있고 잰 뒤에는 카드 요소가
+   늘 있다(container query로 숨어도). portraitRef가 살아 있어야 하므로 조건부 렌더가 아니라 CSS로 */
+.office__side:not(:has(> .office__status)) { display: none; }
+/* 상태 카드(design: architecture.md §1). 열이 228(초상화 124 + 간격 8 + 카드 최소 96)보다 낮으면 숨긴다 */
+.office__status { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; overflow: hidden; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-ui); color: var(--text); }
+.office__status--approval, .office__status--question { background: var(--st-approval-bg); }
+.office__status--disconnected { opacity: .6; }
+/* 상태 이름은 두 줄까지(112 폭에서 "Awaiting approval" 등이 한 줄로 잘리지 않게) */
+.office__status-state { flex: none; display: flex; align-items: flex-start; gap: 6px; min-width: 0; font-size: 12px; font-weight: 700; line-height: 16px; }
+/* 점을 첫 줄(16) 가운데에: 8px 점 4, 12px 점 2 */
+.office__status-state > .sdot { margin-top: 4px; }
+.office__status-state > :is(.sdot--approval, .sdot--question, .sdot--disconnected) { margin-top: 2px; }
+.office__status-state > span:last-child { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.office__status-tool { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office__status-tool, .office__status-time { flex: none; font-family: var(--font-mono); font-size: 11px; }
+.office__status-time { color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* 마지막 줄은 높이가 모자라면 먼저 줄어든다(카드 최소 96에서 위 줄이 밀려나지 않게) */
+.office__status-act { flex: 0 1 auto; min-height: 0; font-size: 11px; line-height: 1.35; color: var(--text-2); overflow: hidden; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.office__status-none { color: var(--text-2); }
+@container (max-height: 227.98px) { .office__status { display: none; } }
+/* 카드가 110보다 낮으면 마지막 줄을 한 줄로(두 줄째가 반쯤 잘리지 않게) */
+@container (max-height: 241.98px) { .office__status-act { -webkit-line-clamp: 1; } }
 .office__dock-body > .card { flex: 1 1 auto; }
 
 /* 카드 */

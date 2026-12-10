@@ -531,4 +531,5 @@ export const sv: Dict = {
   'card.leadExited': 'Claude Code har avslutats',
   'card.restartLead': 'Starta om',
   'card.resumeLead': 'Återuppta',
+  'status.question': 'Väntar på svar',
 };

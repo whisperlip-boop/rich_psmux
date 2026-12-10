@@ -540,4 +540,5 @@ export const pa: Dict = {
   'card.leadExited': 'Claude Code ਬੰਦ ਹੋ ਗਿਆ ਹੈ',
   'card.restartLead': 'ਮੁੜ ਸ਼ੁਰੂ ਕਰੋ',
   'card.resumeLead': 'ਜਾਰੀ ਰੱਖੋ',
+  'status.question': 'ਜਵਾਬ ਦੀ ਉਡੀਕ',
 };

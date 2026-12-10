@@ -230,6 +230,7 @@ export const en: Dict = {
   'status.detached': 'Detached',
   'status.approval': 'Awaiting approval',
   'status.disconnected': 'Disconnected',
+  'status.question': 'Waiting for your answer',
 
   'sidebar.label': 'Sidebar',
   'sidebar.new': '+ New Session',

@@ -537,4 +537,5 @@ export const tr: Dict = {
   'card.leadExited': 'Claude Code kapandı',
   'card.restartLead': 'Yeniden başlat',
   'card.resumeLead': 'Devam et',
+  'status.question': 'Yanıt bekleniyor',
 };

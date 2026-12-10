@@ -553,4 +553,5 @@ export const ptBR: Dict = {
   'card.leadExited': 'O Claude Code foi encerrado',
   'card.restartLead': 'Reiniciar',
   'card.resumeLead': 'Retomar',
+  'status.question': 'Aguardando resposta',
 };

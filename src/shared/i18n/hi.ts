@@ -534,4 +534,5 @@ export const hi: Dict = {
   'card.leadExited': 'Claude Code बंद हो गया है',
   'card.restartLead': 'पुनः प्रारंभ करें',
   'card.resumeLead': 'जारी रखें',
+  'status.question': 'उत्तर की प्रतीक्षा में',
 };

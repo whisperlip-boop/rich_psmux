@@ -603,4 +603,5 @@ export const uk: Dict = {
   'card.leadExited': 'Роботу Claude Code завершено',
   'card.restartLead': 'Почати заново',
   'card.resumeLead': 'Продовжити',
+  'status.question': 'Очікує відповіді',
 };

@@ -537,4 +537,5 @@ export const ta: Dict = {
   'card.leadExited': 'Claude Code முடிவடைந்தது',
   'card.restartLead': 'மீண்டும் தொடங்கு',
   'card.resumeLead': 'தொடர்',
+  'status.question': 'பதிலுக்காகக் காத்திருக்கிறது',
 };

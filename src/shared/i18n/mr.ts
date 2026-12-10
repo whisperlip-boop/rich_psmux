@@ -535,4 +535,5 @@ export const mr: Dict = {
   'card.leadExited': 'Claude Code बंद झाले आहे',
   'card.restartLead': 'पुन्हा सुरू करा',
   'card.resumeLead': 'सुरू ठेवा',
+  'status.question': 'उत्तराच्या प्रतीक्षेत',
 };

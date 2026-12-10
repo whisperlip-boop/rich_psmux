@@ -537,4 +537,5 @@ export const da: Dict = {
   'card.leadExited': 'Claude Code er afsluttet',
   'card.restartLead': 'Genstart',
   'card.resumeLead': 'Genoptag',
+  'status.question': 'Venter på svar',
 };

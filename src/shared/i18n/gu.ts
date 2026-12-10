@@ -543,4 +543,5 @@ export const gu: Dict = {
   'card.leadExited': 'Claude Code બંધ થયું છે',
   'card.restartLead': 'ફરી શરૂ કરો',
   'card.resumeLead': 'ચાલુ રાખો',
+  'status.question': 'જવાબની રાહમાં',
 };

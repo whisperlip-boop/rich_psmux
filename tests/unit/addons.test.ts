@@ -393,7 +393,17 @@ describe('office view state (per tab)', () => {
     expect(src).toMatch(/const DOCK_FIRST_H = 240;/);
     expect(src).toMatch(/const DOCK_FIRST_DEF_H = 400;/);
     const css = readFileSync(join(__dirname, '../../src/renderer/styles.css'), 'utf8');
-    expect(css).toMatch(/\.office__portrait \{[^}]*align-self: flex-start;[^}]*height: calc\(100% - var\(--dock-extra, 0px\)\);/);
+    // CARD-1: the banner height rule sits on the left column; the portrait host is a fixed 56 x 124 (half the 16-row scale; smallest height that keeps every look's k)
+    expect(css).toMatch(/\.office__side \{[^}]*align-self: flex-start;[^}]*height: calc\(100% - var\(--dock-extra, 0px\)\);[^}]*container-type: size;/);
+    expect(css).toMatch(/\.office__portrait \{[^}]*width: 56px; height: 124px;/);
+    expect(css).toMatch(/@container \(max-height: 227\.98px\) \{ \.office__status \{ display: none; \} \}/);
+    // the add-on's centred picture is top-aligned without changing the host size; nothing to show hides the column (portraitRef stays mounted)
+    // must out-rank the add-on's `.pixel-portrait { align-items: center }` (same specificity, loaded after app.css)
+    expect(css).toMatch(/\.office__side \.office__portrait > \* \{ align-items: flex-start; \}/);
+    expect(css).toMatch(/\.office__side:not\(:has\(> \.office__status\)\) \{ display: none; \}/);
+    // the host is handed over before paint (the add-on draws synchronously), still only after the measure
+    expect(src).toMatch(/useLayoutEffect\(\(\) => \{\s*try \{\s*inst\.current\?\.setPortraitHost\(collapsed \|\| !measured/);
+    expect(src).toMatch(/<div class="office__side">\s*<div class="office__portrait" ref=\{portraitRef\} \/>/);
   });
   it('shows the office only with a ready add-on, office view and a non-login tab', () => {
     const office = { ...DEFAULT_TAB_UI, view: 'office' as const };

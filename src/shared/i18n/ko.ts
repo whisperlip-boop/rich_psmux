@@ -241,6 +241,7 @@ export const ko = {
   'status.detached': '분리됨',
   'status.approval': '승인 대기',
   'status.disconnected': '연결 끊김',
+  'status.question': '답변 대기',
 
   // 사이드바·히스토리
   'sidebar.label': '사이드바',

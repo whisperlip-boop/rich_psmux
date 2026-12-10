@@ -562,4 +562,5 @@ export const it: Dict = {
   'card.leadExited': 'Claude Code si è chiuso',
   'card.restartLead': 'Riavvia',
   'card.resumeLead': 'Riprendi',
+  'status.question': 'In attesa di risposta',
 };

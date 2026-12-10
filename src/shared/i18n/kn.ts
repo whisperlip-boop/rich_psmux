@@ -535,4 +535,5 @@ export const kn: Dict = {
   'card.leadExited': 'Claude Code ನಿರ್ಗಮಿಸಿದೆ',
   'card.restartLead': 'ಮರುಪ್ರಾರಂಭಿಸು',
   'card.resumeLead': 'ಮುಂದುವರಿಸು',
+  'status.question': 'ಉತ್ತರಕ್ಕಾಗಿ ಕಾಯುತ್ತಿದೆ',
 };

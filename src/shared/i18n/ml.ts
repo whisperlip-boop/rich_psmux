@@ -534,4 +534,5 @@ export const ml: Dict = {
   'card.leadExited': 'Claude Code അവസാനിച്ചു',
   'card.restartLead': 'പുനരാരംഭിക്കുക',
   'card.resumeLead': 'തുടരുക',
+  'status.question': 'മറുപടി കാത്തിരിക്കുന്നു',
 };

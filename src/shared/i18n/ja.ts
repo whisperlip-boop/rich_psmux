@@ -528,4 +528,5 @@ export const ja: Dict = {
   'card.leadExited': 'Claude Codeが終了しました',
   'card.restartLead': '再起動',
   'card.resumeLead': '再開',
+  'status.question': '回答待ち',
 };

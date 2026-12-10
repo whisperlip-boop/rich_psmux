@@ -532,4 +532,5 @@ export const zhCN: Dict = {
   'card.leadExited': 'Claude Code 已退出',
   'card.restartLead': '重新启动',
   'card.resumeLead': '继续对话',
+  'status.question': '等待回答',
 };

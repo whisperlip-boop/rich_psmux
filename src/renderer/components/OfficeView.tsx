@@ -2,15 +2,17 @@
 // App이 카드 그리드 대신 그린다(숨김이 아니라 교체: 카드가 다시 붙어야 터미널이 돌아감). 대상 = TabUi.activePane(카드 보기와 공유).
 // 터미널은 terminals.ts가 가지고 있어 Card가 그 칸의 xterm을 하단으로 옮겨 붙이고 칸 크기를 맞춘다.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import type { AddonDef, AddonHost, AddonLabels, OfficeInstance } from '../../shared/addonApi';
 import type { TabStateDto } from '../../shared/api';
+import { agentStatus, foldActivity, type ActivityMap } from '../agentStatus';
 import { t } from '../i18n';
 import { safeIpc } from '../ipc';
 import { DOCK_DEFAULT_ROWS, DOCK_H_STEP, DOCK_MIN_ROWS, dockExtra, dockHeight, dockMinHeight, dockTarget, SPLIT_END_EVENT, type TabUi } from '../layout';
 import { getTerminal } from '../terminals';
 import { Card } from './Card';
+import { StatusCard } from './StatusCard';
 
 /** 처음 잴 때까지만 쓰는 하단 영역 최소 높이(px): 터미널 영역이 보여야 잴 수 있다. 재고 나면 잰 5줄 높이가 최소. */
 const DOCK_FIRST_H = 240;
@@ -51,6 +53,12 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
   const target = dockTarget(tab.panes.map((p) => p.paneId), tab.leadPaneId, ui.activePane);
   const pane = target ? tab.panes.find((p) => p.paneId === target) : undefined;
   const collapsed = !!ui.dockCollapsed;
+  const dockName = pane ? (pane.label.source === 'fallback' ? pane.paneId : `@${pane.label.name}`) : '';
+  // 상태 카드용 활동(칸별로 접은 값, 메모리만). 묶음이 오면 다시 그린다
+  const activity = useRef<ActivityMap>(new Map());
+  const [, setActivityTick] = useState(0);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
   /**
    * 잰 값(재기 전에는 null): min = 터미널 5줄, defH = 16줄(기본)이 보이는 하단 영역 높이. office = 사무실 화면 높이,
    * banner = 배너가 카드에 더한 높이.
@@ -84,6 +92,15 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
       }
     };
   }, [def, host, tab.tabId]);
+  // 추가 기능과 같은 활동 허브를 구독한다(새 IPC 없음, main 피드는 보이는 사무실 탭만 켜짐). 구독이 늘면 main이 replay를 다시 보낸다
+  useEffect(() => {
+    activity.current = new Map();
+    return host.subscribeActivity(tab.tabId, (evs, replay) => {
+      foldActivity(activity.current, evs, replay);
+      // 접혀 있으면 카드가 없으니 다시 그리지 않는다(펼치면 ui 변경으로 다시 그려 접어 둔 값이 바로 보임)
+      if (!collapsedRef.current) setActivityTick((n) => n + 1);
+    });
+  }, [host, tab.tabId]);
   useEffect(() => {
     try {
       inst.current?.update(tab, { target, visible });
@@ -91,8 +108,9 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
       failRef.current(e);
     }
   }, [tab, target, visible]);
-  // 잰 뒤에만 초상화 자리를 준다(재기 전 임시 높이 DOCK_FIRST_H로 한 번 그렸다가 줄어드는 것 방지). 잰 뒤에는 최소가 바뀌어도 다시 주지 않는다
-  useEffect(() => {
+  // 잰 뒤에만 초상화 자리를 준다(재기 전 임시 높이 DOCK_FIRST_H로 한 번 그렸다가 줄어드는 것 방지). 잰 뒤에는 최소가 바뀌어도 다시 주지 않는다.
+  // 그리기 전(layout effect)에 준다: 추가 기능이 동기로 그리므로 카드가 빈 자리 위에 한 프레임 그려지지 않는다
+  useLayoutEffect(() => {
     try {
       inst.current?.setPortraitHost(collapsed || !measured ? null : portraitRef.current);
     } catch (e) {
@@ -206,7 +224,7 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
             onDblClick={() => { if (ui.dockH !== undefined) onUi({ ...ui, dockH: undefined }); }} />
         )}
         <div class="office__bar">
-          <span class="office__name">{pane ? (pane.label.source === 'fallback' ? pane.paneId : `@${pane.label.name}`) : ''}</span>
+          <span class="office__name">{dockName}</span>
           <button class="icon-btn icon-btn--24 office__collapse" aria-expanded={!collapsed} title={collapsed ? labels.dockExpand : labels.dockCollapse}
             aria-label={collapsed ? labels.dockExpand : labels.dockCollapse} onClick={() => onUi({ ...ui, dockCollapsed: !collapsed })}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d={collapsed ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
@@ -214,7 +232,11 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
         </div>
         {!collapsed && (
           <div class="office__dock-body">
-            <div class="office__portrait" ref={portraitRef} />
+            <div class="office__side">
+              <div class="office__portrait" ref={portraitRef} />
+              {/* 잰 뒤에만(초상화 자리가 비어 있는 동안 카드가 위에 그려졌다 내려가지 않게) */}
+              {pane && measured && <StatusCard key={pane.paneId} name={dockName} status={agentStatus(activity.current.get(pane.paneId), pane, disconnected)} visible={visible} />}
+            </div>
             {pane ? (
               <Card key={pane.paneId} tabId={tab.tabId} pane={pane} active disconnected={disconnected} locked={tab.terminating}
                 banner={pane.paneId === tab.leadPaneId ? banner : null} onDismissBanner={onDismissBanner}

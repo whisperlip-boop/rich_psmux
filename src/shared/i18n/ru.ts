@@ -605,4 +605,5 @@ export const ru: Dict = {
   'card.leadExited': 'Работа Claude Code завершена',
   'card.restartLead': 'Начать заново',
   'card.resumeLead': 'Продолжить',
+  'status.question': 'Ожидает ответа',
 };

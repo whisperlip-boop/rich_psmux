@@ -529,4 +529,5 @@ export const id: Dict = {
   'card.leadExited': 'Claude Code telah berhenti',
   'card.restartLead': 'Mulai ulang',
   'card.resumeLead': 'Lanjutkan',
+  'status.question': 'Menunggu jawaban',
 };

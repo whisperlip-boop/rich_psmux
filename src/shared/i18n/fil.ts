@@ -561,4 +561,5 @@ export const fil: Dict = {
   'card.leadExited': 'Nag-exit na ang Claude Code',
   'card.restartLead': 'I-restart',
   'card.resumeLead': 'Ituloy',
+  'status.question': 'Naghihintay ng sagot',
 };

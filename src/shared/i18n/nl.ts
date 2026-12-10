@@ -537,4 +537,5 @@ export const nl: Dict = {
   'card.leadExited': 'Claude Code is afgesloten',
   'card.restartLead': 'Opnieuw starten',
   'card.resumeLead': 'Hervatten',
+  'status.question': 'Wacht op antwoord',
 };

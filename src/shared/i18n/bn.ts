@@ -536,4 +536,5 @@ export const bn: Dict = {
   'card.leadExited': 'Claude Code বন্ধ হয়ে গেছে',
   'card.restartLead': 'আবার চালু করুন',
   'card.resumeLead': 'চালিয়ে যান',
+  'status.question': 'উত্তরের অপেক্ষায়',
 };

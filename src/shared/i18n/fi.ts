@@ -542,4 +542,5 @@ export const fi: Dict = {
   'card.leadExited': 'Claude Code on sulkeutunut',
   'card.restartLead': 'Käynnistä uudelleen',
   'card.resumeLead': 'Jatka',
+  'status.question': 'Odottaa vastausta',
 };

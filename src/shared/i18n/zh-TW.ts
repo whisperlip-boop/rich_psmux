@@ -532,4 +532,5 @@ export const zhTW: Dict = {
   'card.leadExited': 'Claude Code 已結束',
   'card.restartLead': '重新啟動',
   'card.resumeLead': '繼續對話',
+  'status.question': '等待回答',
 };

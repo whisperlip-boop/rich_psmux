@@ -540,4 +540,5 @@ export const de: Dict = {
   'card.leadExited': 'Claude Code wurde beendet',
   'card.restartLead': 'Neu starten',
   'card.resumeLead': 'Fortsetzen',
+  'status.question': 'Wartet auf Antwort',
 };

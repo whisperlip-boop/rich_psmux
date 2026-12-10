@@ -530,4 +530,5 @@ export const vi: Dict = {
   'card.leadExited': 'Claude Code đã thoát',
   'card.restartLead': 'Khởi động lại',
   'card.resumeLead': 'Tiếp tục',
+  'status.question': 'Đang chờ câu trả lời',
 };
