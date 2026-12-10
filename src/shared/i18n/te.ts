@@ -448,6 +448,7 @@ export const te: Dict = {
   'about.status.notInstalled': 'ఇన్‌స్టాల్ చేయబడలేదు',
   'about.status.failed': 'తనిఖీ విఫలమైంది',
   'about.status.checking': 'తనిఖీ చేస్తోంది…',
+  'about.status.pending': 'ఇన్‌స్టాల్ అయింది. అన్ని PowerShell విండోలను మూసివేయండి.',
   'about.update.select': '{name} నవీకరణ',
   'about.update.detail': 'నవీకరణ అందుబాటులో ఉంది — {installed} → {latest}',
   'about.checkNow': 'నవీకరణల కోసం తనిఖీ చేయి',

@@ -3,15 +3,15 @@
 // 실행은 셸·psmux를 거치지 않는 직접 자식 프로세스(winget.exe·claude). psmux·pwsh는 교체 대상이라 그 안에서 돌리면 안 된다.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-import type { UpdateFailReason, UpdateItemId, UpdateRowDto, UpdateRunDto, UpdateStartDto, UpdateStateDto, UpdateStepId } from '../../shared/api';
+import type { UpdateFailReason, UpdateItemId, UpdateReleaseId, UpdateRowDto, UpdateRunDto, UpdateStartDto, UpdateStateDto, UpdateStepId } from '../../shared/api';
 import { claudeInvocation, runClaude } from '../auth';
 import { killProcessTree } from '../history/procKill';
 import { errMsg, log } from '../logger';
 import { cleanEnv } from '../psmux/env';
-import { failed, httpFailReason, judge, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList, withTimeout, type CheckResult } from './check';
+import { failed, httpFailReason, judge, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList, stagedPending, withTimeout, type CheckResult } from './check';
 import { ABORT_GRACE_MS, NEEDS_SESSION_CLOSE, orderSteps, UpdateRunner } from './runner';
 
 /** 항목별 확인 시간 제한(D9). */
@@ -22,19 +22,36 @@ export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const STEP_TIMEOUT_MS = 30 * 60 * 1000;
 /** 프로세스가 끝난(exit) 뒤 파이프에 남은 출력을 기다리는 시간. 파이프를 물려받은 자식이 남으면 close가 오지 않는다. */
 const PIPE_GRACE_MS = 1000;
-/** 표 행 순서(고정). */
-export const ROW_ORDER: readonly UpdateItemId[] = ['app', 'pwsh', 'psmux', 'claude'];
+/** 표 행 순서(고정). pixel은 그 추가 기능이 설치돼 있을 때만 있다. */
+export const ROW_ORDER: readonly UpdateItemId[] = ['app', 'pixel', 'pwsh', 'psmux', 'claude'];
 
 /** 이 앱 저장소(README의 Releases 링크와 같음). 릴리스 페이지는 응답의 URL이 아니라 이 고정 주소로 연다. */
 const GITHUB_REPO = 'whisperlip-boop/rich_psmux';
-export const RELEASE_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
-const GITHUB_LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+// shortcut: 추가 기능 id → 저장소를 여기 고정(pixel만 앎). 두 번째 추가 기능이 생기면 manifest로 옮긴다
+const ADDON_REPO = { pixel: 'whisperlip-boop/pixel_psmux' } as const;
+const REPO_OF: Record<UpdateReleaseId, string> = { app: GITHUB_REPO, ...ADDON_REPO };
+const releasesApi = (repo: string): string => `https://api.github.com/repos/${repo}/releases/latest`;
+
+/**
+ * 릴리스 페이지 주소(고정값). renderer가 보낸 값은 신뢰하지 않는다.
+ *
+ * Args:
+ *   id: 행 id. 없으면 앱('app').
+ *
+ * Returns:
+ *   주소 또는 null(알 수 없는 id).
+ */
+export function releasePageUrl(id: unknown = 'app'): string | null {
+  return typeof id === 'string' && Object.hasOwn(REPO_OF, id) ? `https://github.com/${REPO_OF[id as UpdateReleaseId]}/releases/latest` : null;
+}
 const NPM_CLAUDE_LATEST = 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest';
 /** 응답 본문 상한(버전 문자열만 필요). */
 const MAX_BODY_CHARS = 2 * 1024 * 1024;
 
 /** winget 패키지 Id. */
 const WINGET_ID: Record<'pwsh' | 'psmux', string> = { pwsh: 'Microsoft.PowerShell', psmux: 'marlocarlo.psmux' };
+/** PowerShell 7 MSIX 패키지 이름(WindowsApps 폴더 이름 앞부분). */
+const PWSH_MSIX = 'Microsoft.PowerShell';
 /** winget 공통 인자: 대화형 입력 금지 + 원본 약관 자동 동의(첫 실행 때 묻는 창 대신). */
 const WINGET_COMMON = ['--exact', '--disable-interactivity', '--accept-source-agreements'];
 
@@ -48,8 +65,12 @@ export interface UpdateDeps {
   closeSessions: () => Promise<boolean>;
   onState: (s: UpdateStateDto) => void;
   onOutput: (data: Uint8Array) => void;
+  /** 설치된 추가 기능(확인할 때마다 다시 읽는다, 없으면 null). 업데이트 행은 ADDON_REPO에 있는 id만. */
+  addon?: () => { id: string; name: string; version: string } | null;
   /** 테스트 주입용(기본: 전역 fetch). */
   fetchImpl?: typeof fetch;
+  /** 테스트 주입용: WindowsApps 폴더 항목 이름(기본: %ProgramFiles%\WindowsApps 목록, 읽지 못하면 null). */
+  listWindowsApps?: () => readonly string[] | null;
   /** 테스트 주입용: winget 1회 실행(기본: 셸 없이 직접 실행, 30초 제한). */
   execWinget?: (winget: string, args: string[]) => Promise<{ code: number | null; out: string; timedOut: boolean }>;
 }
@@ -62,6 +83,7 @@ interface CacheFile {
   rows: UpdateRowDto[];
 }
 
+// pending은 받지 않는다(캐시 전체 무효): PowerShell 창을 모두 닫으면(앱 재시작 포함) 바뀌는 상태라 시작 시 다시 확인해야 한다
 const STATUSES = new Set(['latest', 'available', 'notInstalled', 'failed']);
 const REASONS = new Set(['timeout', 'network', 'rateLimited', 'wingetMissing', 'unexpected']);
 const strOrNull = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length <= 64);
@@ -75,12 +97,23 @@ export function parseCache(raw: unknown, appVersion: string, now: number): Cache
   const rows: UpdateRowDto[] = [];
   for (const id of ROW_ORDER) {
     const r = (o.rows as unknown[]).find((x) => !!x && typeof x === 'object' && (x as Record<string, unknown>).id === id) as Record<string, unknown> | undefined;
+    // 추가 기능 행은 설치돼 있을 때만 저장된다
+    if (!r && id === 'pixel') continue;
     if (!r || !STATUSES.has(r.status as string) || !strOrNull(r.installed) || !strOrNull(r.latest)) return null;
     if (r.reason !== undefined && !REASONS.has(r.reason as string)) return null;
-    rows.push({ id, installed: r.installed, latest: r.latest, status: r.status as UpdateRowDto['status'], ...(r.reason ? { reason: r.reason as UpdateFailReason } : {}) });
+    // 이름은 추가 기능 행만(그 밖 행 이름은 고정값, 캐시로 바꾸지 못한다)
+    if (r.name !== undefined && (id !== 'pixel' || typeof r.name !== 'string' || !r.name.trim() || r.name.length > 64)) return null;
+    rows.push({
+      id, ...(id === 'pixel' && typeof r.name === 'string' ? { name: r.name } : {}), installed: r.installed, latest: r.latest, status: r.status as UpdateRowDto['status'],
+      ...(r.reason ? { reason: r.reason as UpdateFailReason } : {}),
+    });
   }
   return { v: 1, checkedAt: o.checkedAt, appVersion, rows };
 }
+
+/** 확인 전 행(추가 기능 행 없음, 앱 설치 버전은 안다). */
+const emptyRows = (appVersion: string): UpdateRowDto[] =>
+  ROW_ORDER.filter((id) => id !== 'pixel').map((id) => ({ id, installed: id === 'app' ? appVersion : null, latest: null, status: 'unknown' }));
 
 /** 업데이트 확인·실행 서비스. */
 export class UpdateService {
@@ -98,7 +131,7 @@ export class UpdateService {
   private readonly runner: UpdateRunner;
 
   constructor(private readonly deps: UpdateDeps) {
-    this.rows = ROW_ORDER.map((id) => ({ id, installed: id === 'app' ? deps.appVersion : null, latest: null, status: 'unknown' }));
+    this.rows = emptyRows(deps.appVersion);
     this.runner = new UpdateRunner((step, signal) => this.execStep(step, signal), () => this.emit());
     const cache = this.readCache();
     if (cache) {
@@ -143,6 +176,13 @@ export class UpdateService {
    * 결과(업데이트 가능 수)는 배너 기준으로 상태에 넣는다. 실패는 로그만.
    */
   startup(enabled: boolean): void {
+    // 캐시의 추가 기능 행이 지금 설치 상태와 다르면(업데이트·설치·제거) 캐시를 버린다. 앱 행이 appVersion으로 캐시를 가르는 것과 같은 규칙.
+    // 생성자에서는 하지 않는다: deps.addon이 읽는 index.ts 값이 그때는 아직 없다
+    if (this.checkedAt !== null && !this.cachedAddonMatches()) {
+      log('info', 'update: cache ignored (add-on installed, removed or changed)');
+      this.rows = emptyRows(this.deps.appVersion);
+      this.checkedAt = null;
+    }
     if (!enabled) return;
     if (this.checkedAt !== null) {
       this.startupAvailable = this.countAvailable();
@@ -156,14 +196,20 @@ export class UpdateService {
     }).catch((e: unknown) => log('warn', `update: startup check failed: ${errMsg(e)}`));
   }
 
-  /** 4개 항목 병렬 확인(캐시 무시). 진행 중이면 같은 확인을 기다린다. 실행 중에도 확인은 허용하지 않는다(버튼 비활성과 같게). */
+  /** 모든 항목 병렬 확인(캐시 무시). 진행 중이면 같은 확인을 기다린다. 실행 중에도 확인은 허용하지 않는다(버튼 비활성과 같게). */
   check(): Promise<UpdateStateDto> {
     if (this.checking) return this.checking;
     if (this.runner.running || this.starting) return Promise.resolve(this.state());
+    const addon = this.installedAddon();
+    // 추가 기능 행은 설치돼 있을 때만(설치·제거는 다음 확인에 반영)
+    this.rows = ROW_ORDER.filter((id) => id !== 'pixel' || addon).map((id) => {
+      const row = this.rows.find((x) => x.id === id) ?? { id, installed: null, latest: null, status: 'unknown' as const };
+      return id === 'pixel' && addon ? { ...row, name: addon.name, installed: addon.version } : row;
+    });
     for (const r of this.rows) r.status = 'checking';
     const work = (async (): Promise<UpdateStateDto> => {
-      // 외부 조회 2건은 한 번씩만 보내고 결과를 공유한다(winget 행의 오프라인 보정에도 쓴다)
-      const github = fetchJson(GITHUB_LATEST_API, { Accept: 'application/vnd.github+json' }, this.deps.fetchImpl);
+      // 외부 조회는 한 번씩만 보내고 결과를 공유한다(winget 행의 오프라인 보정에도 앱 저장소 조회를 쓴다)
+      const github = fetchJson(releasesApi(GITHUB_REPO), { Accept: 'application/vnd.github+json' }, this.deps.fetchImpl);
       const npm = fetchJson(NPM_CLAUDE_LATEST, { Accept: 'application/json' }, this.deps.fetchImpl);
       const failOf = (x: FetchResult): UpdateFailReason | null => ('fail' in x ? x.fail : null);
       // winget은 네트워크가 끊겨도 캐시된 원본 색인으로 종료 코드 0을 낼 수 있다 → 두 조회가 모두 네트워크 실패면 믿지 않는다
@@ -172,12 +218,17 @@ export class UpdateService {
         const [g, n] = await Promise.all([github, npm]);
         const out = offlineDowngrade(r, failOf(g), failOf(n));
         if (out !== r) log('warn', `update check ${id}: npm and GitHub both unreachable; winget result (${r.status}) not trusted`);
-        return out;
+        // MSIX는 실행 중인 pwsh가 있으면 새 패키지를 내려받아 두기만 한다(winget은 계속 '업데이트 가능')
+        return id === 'pwsh' && out.status === 'available' ? stagedPending(out, this.listWindowsApps(), PWSH_MSIX) : out;
       };
       const jobs: Record<UpdateItemId, () => Promise<CheckResult>> = {
-        app: () => this.checkApp(github), pwsh: () => wingetJob('pwsh'), psmux: () => wingetJob('psmux'), claude: () => this.checkClaude(npm),
+        app: () => this.checkRelease(github, this.deps.appVersion),
+        pixel: () => this.checkRelease(fetchJson(releasesApi(ADDON_REPO.pixel), { Accept: 'application/vnd.github+json' }, this.deps.fetchImpl), addon!.version),
+        pwsh: () => wingetJob('pwsh'), psmux: () => wingetJob('psmux'), claude: () => this.checkClaude(npm),
       };
-      await Promise.all(ROW_ORDER.map(async (id) => {
+      // 설치 버전을 이미 아는 행(앱·추가 기능): 확인이 실패해도 표시
+      const known: Partial<Record<UpdateItemId, string>> = { app: this.deps.appVersion, ...(addon ? { pixel: addon.version } : {}) };
+      await Promise.all(this.rows.map((x) => x.id).map(async (id) => {
         let r: CheckResult;
         try {
           r = await withTimeout(jobs[id](), CHECK_TIMEOUT_MS, () => failed('timeout'));
@@ -185,11 +236,11 @@ export class UpdateService {
           log('warn', `update check ${id} threw: ${errMsg(e)}`);
           r = failed('unexpected');
         }
-        // 앱 설치 버전은 항상 안다(실패해도 표시)
-        if (id === 'app' && r.installed === null) r = { ...r, installed: this.deps.appVersion };
+        if (r.installed === null && known[id]) r = { ...r, installed: known[id] };
         log('info', `update check ${id}: ${r.status}${r.reason ? ` (${r.reason})` : ''} installed=${r.installed ?? '-'} latest=${r.latest ?? '-'}`);
         const i = this.rows.findIndex((x) => x.id === id);
-        this.rows[i] = { id, installed: r.installed, latest: r.latest, status: r.status, ...(r.reason ? { reason: r.reason } : {}) };
+        const name = id === 'pixel' ? this.rows[i].name : undefined;
+        this.rows[i] = { id, ...(name ? { name } : {}), installed: r.installed, latest: r.latest, status: r.status, ...(r.reason ? { reason: r.reason } : {}) };
         this.emit();
       }));
       this.checkedAt = Date.now();
@@ -284,11 +335,42 @@ export class UpdateService {
 
   // --- 확인 ---
 
-  private async checkApp(github: Promise<FetchResult>): Promise<CheckResult> {
+  /** GitHub 최신 릴리스와 설치 버전 비교(앱·추가 기능 행). */
+  private async checkRelease(github: Promise<FetchResult>, installed: string): Promise<CheckResult> {
     const r = await github;
-    if ('fail' in r) return failed(r.fail, this.deps.appVersion);
+    if ('fail' in r) return failed(r.fail, installed);
     const latest = parseGithubLatest(r.body);
-    return latest === null ? failed('unexpected', this.deps.appVersion) : judge(this.deps.appVersion, latest);
+    return latest === null ? failed('unexpected', installed) : judge(installed, latest);
+  }
+
+  /** 업데이트 행을 둘 추가 기능(ADDON_REPO에 있는 id만). 읽기 실패는 없는 것으로 본다. */
+  private installedAddon(): { id: string; name: string; version: string } | null {
+    try {
+      const a = this.deps.addon?.() ?? null;
+      return a && Object.hasOwn(ADDON_REPO, a.id) ? a : null;
+    } catch (e) {
+      log('warn', `update: add-on lookup failed: ${errMsg(e)}`);
+      return null;
+    }
+  }
+
+  /** 캐시의 추가 기능 행이 설치된 추가 기능(id·이름·버전)과 맞는지. 둘 다 없어도 맞음. */
+  private cachedAddonMatches(): boolean {
+    const a = this.installedAddon();
+    const row = this.rows.find((r) => r.id === 'pixel');
+    return a ? row?.installed === a.version && row.name === a.name : !row;
+  }
+
+  /** WindowsApps 폴더 항목 이름. 권한 없음·없는 폴더 등은 null(판단을 바꾸지 않는다). 하위 프로세스·권한 상승 없이 fs만. */
+  private listWindowsApps(): readonly string[] | null {
+    if (this.deps.listWindowsApps) return this.deps.listWindowsApps();
+    const dir = join(process.env.ProgramFiles || 'C:\\Program Files', 'WindowsApps');
+    try {
+      return readdirSync(dir);
+    } catch (e) {
+      log('info', `update: WindowsApps not listed (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+      return null;
+    }
   }
 
   private async checkClaude(npm: Promise<FetchResult>): Promise<CheckResult> {

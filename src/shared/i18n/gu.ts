@@ -456,6 +456,7 @@ export const gu: Dict = {
   'about.status.notInstalled': 'ઇન્સ્ટોલ કરેલ નથી',
   'about.status.failed': 'ચકાસણી નિષ્ફળ',
   'about.status.checking': 'ચકાસી રહ્યાં છીએ…',
+  'about.status.pending': 'ઇન્સ્ટોલ થઈ ગયું. પૂર્ણ કરવા માટે બધી PowerShell વિન્ડો બંધ કરો.',
   'about.update.select': '{name} અપડેટ કરો',
   'about.update.detail': 'અપડેટ ઉપલબ્ધ — {installed} → {latest}',
   'about.checkNow': 'અપડેટ્સ ચકાસો',

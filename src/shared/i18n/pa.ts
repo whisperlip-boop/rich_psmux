@@ -453,6 +453,7 @@ export const pa: Dict = {
   'about.status.notInstalled': 'ਸਥਾਪਤ ਨਹੀਂ',
   'about.status.failed': 'ਜਾਂਚ ਅਸਫਲ',
   'about.status.checking': 'ਜਾਂਚ ਹੋ ਰਹੀ ਹੈ…',
+  'about.status.pending': 'ਸਥਾਪਤ ਹੋ ਗਿਆ। ਸਾਰੀਆਂ PowerShell ਵਿੰਡੋਜ਼ ਬੰਦ ਕਰੋ।',
   'about.update.select': '{name} ਅੱਪਡੇਟ ਕਰੋ',
   'about.update.detail': 'ਅੱਪਡੇਟ ਉਪਲਬਧ — {installed} → {latest}',
   'about.checkNow': 'ਅੱਪਡੇਟਾਂ ਲਈ ਜਾਂਚੋ',

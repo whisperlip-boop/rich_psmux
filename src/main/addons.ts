@@ -83,16 +83,19 @@ export function fileInside(dir: string, name: string): string | null {
  * Args:
  *   root: 추가 기능 폴더(<userData>/addons).
  *   appVersion: 앱 버전.
+ *   quiet: true면 로그를 남기지 않는다(업데이트 확인의 설치 상태 조회).
  *
  * Returns:
  *   불러온 추가 기능 또는 null.
  */
-export function loadAddon(root: string, appVersion: string): LoadedAddon | null {
+export function loadAddon(root: string, appVersion: string, quiet = false): LoadedAddon | null {
+  // quiet: 불러오지 않고 설치 상태만 볼 때(업데이트 확인) 같은 로그를 반복하지 않는다
+  const say = quiet ? (): void => undefined : log;
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `addons: cannot read folder: ${errMsg(e)}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') say('warn', `addons: cannot read folder: ${errMsg(e)}`);
     return null;
   }
   for (const name of names) {
@@ -113,10 +116,10 @@ export function loadAddon(root: string, appVersion: string): LoadedAddon | null 
       return { dir, manifest: v.manifest };
     })();
     if (typeof why !== 'string') {
-      log('info', `addon loaded ${why.manifest.id} ${why.manifest.version}`);
+      say('info', `addon loaded ${why.manifest.id} ${why.manifest.version}`);
       return why;
     }
-    log('warn', `addon rejected ${name.slice(0, 64)}: ${why}`);
+    say('warn', `addon rejected ${name.slice(0, 64)}: ${why}`);
   }
   return null;
 }

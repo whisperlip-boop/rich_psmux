@@ -447,6 +447,7 @@ export const mr: Dict = {
   'about.status.notInstalled': 'इंस्टॉल केलेले नाही',
   'about.status.failed': 'तपासणी अयशस्वी',
   'about.status.checking': 'तपासत आहे…',
+  'about.status.pending': 'इंस्टॉल झाले. पूर्ण करण्यासाठी सर्व PowerShell विंडो बंद करा.',
   'about.update.select': '{name} अपडेट करा',
   'about.update.detail': 'अपडेट उपलब्ध — {installed} → {latest}',
   'about.checkNow': 'अपडेट तपासा',

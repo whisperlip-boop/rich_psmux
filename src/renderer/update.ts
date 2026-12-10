@@ -1,13 +1,19 @@
 // 업데이트 확인·실행 화면 공용: 이름(고유명사, 번역 안 함), 체크 가능 여부, 카드 상태 문구. 순수 로직.
 
-import type { UpdateItemId, UpdateRowDto, UpdateRunDto, UpdateStateDto, UpdateStepId } from '../shared/api';
+import type { UpdateItemId, UpdateReleaseId, UpdateRowDto, UpdateRunDto, UpdateStateDto, UpdateStepId } from '../shared/api';
 import { t } from './i18n';
 
 /** @update 카드만 두는 앱 탭 ID(탭이 하나도 없을 때 자동 생성, psmux 세션 아님). main 탭 ID(세션 이름)와 겹치지 않는다. */
 export const UPDATE_TAB = '@update';
 
 /** 표·카드에 쓰는 이름(제품명이라 번역하지 않는다). */
-export const UPDATE_NAMES: Record<UpdateItemId, string> = { app: 'Rich psmux', pwsh: 'PowerShell 7', psmux: 'psmux', claude: 'Claude Code' };
+export const UPDATE_NAMES: Record<UpdateItemId, string> = { app: 'Rich psmux', pixel: 'Pixel', pwsh: 'PowerShell 7', psmux: 'psmux', claude: 'Claude Code' };
+
+/** 행 이름: 추가 기능은 manifest 이름, 그 밖은 고정 이름. */
+export const rowName = (r: UpdateRowDto): string => r.name ?? UPDATE_NAMES[r.id];
+
+/** 실행 단계 없이 릴리스 페이지만 여는 행인지. */
+export const isReleaseOnly = (id: UpdateItemId): id is UpdateReleaseId => id === 'app' || id === 'pixel';
 
 /** 체크할 수 있는 행(업데이트 가능)인지. */
 export const isSelectable = (r: UpdateRowDto | undefined): boolean => r?.status === 'available';
@@ -41,7 +47,7 @@ export function cardStatusText(run: UpdateRunDto | null): string {
   return [...failedNames, summary].join(' · ');
 }
 
-/** 실행 단계 목록(체크한 항목 중 app 제외: app은 릴리스 페이지만 연다). */
+/** 실행 단계 목록(체크한 항목 중 app·추가 기능 제외: 릴리스 페이지만 연다). */
 export function stepsOf(ids: readonly UpdateItemId[]): UpdateStepId[] {
-  return ids.filter((id): id is UpdateStepId => id !== 'app');
+  return ids.filter((id): id is UpdateStepId => !isReleaseOnly(id));
 }

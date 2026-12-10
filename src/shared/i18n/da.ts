@@ -450,6 +450,7 @@ export const da: Dict = {
   'about.status.notInstalled': 'Ikke installeret',
   'about.status.failed': 'Kontrol mislykkedes',
   'about.status.checking': 'Kontrollerer…',
+  'about.status.pending': 'Installeret. Luk alle PowerShell-vinduer.',
   'about.update.select': 'Opdater {name}',
   'about.update.detail': 'Opdatering tilgængelig – {installed} → {latest}',
   'about.checkNow': 'Søg efter opdateringer',

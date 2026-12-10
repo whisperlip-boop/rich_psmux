@@ -449,6 +449,7 @@ export const nl: Dict = {
   'about.status.notInstalled': 'Niet geïnstalleerd',
   'about.status.failed': 'Controle mislukt',
   'about.status.checking': 'Bezig met controleren…',
+  'about.status.pending': 'Geïnstalleerd. Sluit alle PowerShell-vensters.',
   'about.update.select': '{name} bijwerken',
   'about.update.detail': 'Update beschikbaar — {installed} → {latest}',
   'about.checkNow': 'Op updates controleren',

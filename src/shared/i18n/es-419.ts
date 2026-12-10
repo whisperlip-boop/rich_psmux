@@ -466,6 +466,7 @@ export const es419: Dict = {
   'about.status.notInstalled': 'No instalado',
   'about.status.failed': 'Error al verificar',
   'about.status.checking': 'Verificando…',
+  'about.status.pending': 'Instalado. Cierra todas las ventanas de PowerShell para terminar.',
   'about.update.select': 'Actualizar {name}',
   'about.update.detail': 'Actualización disponible — {installed} → {latest}',
   'about.checkNow': 'Buscar actualizaciones',

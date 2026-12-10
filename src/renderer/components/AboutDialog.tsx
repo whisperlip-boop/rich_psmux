@@ -9,7 +9,7 @@ import { useDialogKeys } from '../dialog';
 import { t } from '../i18n';
 import { safeIpc } from '../ipc';
 import { resetUpdateTerminal } from '../terminals';
-import { effectiveChecked, isRunning, isSelectable, stepsOf, UPDATE_NAMES } from '../update';
+import { effectiveChecked, isReleaseOnly, isRunning, isSelectable, rowName, stepsOf } from '../update';
 
 interface AboutDialogProps {
   state: UpdateStateDto | null;
@@ -22,10 +22,10 @@ interface AboutDialogProps {
 
 const STATUS_LABEL: Record<Exclude<UpdateRowDto['status'], 'unknown'>, MsgKey> = {
   checking: 'about.status.checking', latest: 'about.status.latest', available: 'about.status.available',
-  notInstalled: 'about.status.notInstalled', failed: 'about.status.failed',
+  pending: 'about.status.pending', notInstalled: 'about.status.notInstalled', failed: 'about.status.failed',
 };
 /** 상태 모양(색만으로 구분하지 않는다). 확인 중은 스피너. */
-const STATUS_ICON: Partial<Record<UpdateRowDto['status'], string>> = { latest: '✓', available: '▲', notInstalled: '○', failed: '✕' };
+const STATUS_ICON: Partial<Record<UpdateRowDto['status'], string>> = { latest: '✓', available: '▲', pending: '◐', notInstalled: '○', failed: '✕' };
 const CANCEL_BTN = '.modal__actions .btn-secondary';
 
 /** 세션 종료 확인 상태. n = 닫을 세션 수(조회 실패면 null), failed = 닫기 실패(취소만 남김). */
@@ -96,14 +96,16 @@ export function AboutDialog({ state, checked, onToggle, onStarted, onClose }: Ab
     setMsg(t(r.error === 'busy' ? 'update.busy' : 'about.reason.unexpected'));
   };
 
-  // 업데이트 클릭: Rich psmux는 즉시 릴리스 페이지(D5) → psmux·PowerShell 7이 있으면 세션 확인(N=0이면 생략) → 순차 실행 시작
+  // 업데이트 클릭: Rich psmux·추가 기능은 즉시 릴리스 페이지(D5) → psmux·PowerShell 7이 있으면 세션 확인(N=0이면 생략) → 순차 실행 시작
   const run = async (): Promise<void> => {
     if (locked || !selected.length) return;
     setMsg(null);
     setStarting(true);
     try {
-      if (selected.includes('app')) {
-        const ok = await safeIpc(() => window.ctd.openReleasePage(), false);
+      const pages = selected.filter(isReleaseOnly);
+      if (pages.length) {
+        let ok = true;
+        for (const id of pages) ok = (await safeIpc(() => window.ctd.openReleasePage(id), false)) && ok;
         setMsg(t(ok ? 'update.openedRelease' : 'update.openReleaseFailed'));
       }
       const steps = stepsOf(selected);
@@ -141,7 +143,7 @@ export function AboutDialog({ state, checked, onToggle, onStarted, onClose }: Ab
 
   const statusCell = (r: UpdateRowDto) => {
     const label = r.status === 'unknown' ? null : t(STATUS_LABEL[r.status]);
-    const why = r.status === 'failed' && r.reason ? t('about.failReason', { name: UPDATE_NAMES[r.id], reason: t(`about.reason.${r.reason}` as MsgKey) }) : null;
+    const why = r.status === 'failed' && r.reason ? t('about.failReason', { name: rowName(r), reason: t(`about.reason.${r.reason}` as MsgKey) }) : null;
     return (
       // title은 항상 상태 글자(좁은 열에서 말줄임돼도 읽히게), 실패면 다음 줄에 사유
       <td class={`about__status about__status--${r.status}`} title={label === null ? undefined : why ? `${label}
@@ -191,7 +193,7 @@ ${why}` : label} aria-describedby={why ? `upd-why-${r.id}` : undefined}>
           <tbody>
             {rows.map((r) => {
               const can = isSelectable(r);
-              const name = UPDATE_NAMES[r.id];
+              const name = rowName(r);
               return (
                 <tr key={r.id}>
                   <th scope="row" class="about__name">{name}</th>

@@ -336,18 +336,22 @@ export interface OpenResult {
   warning?: string;
 }
 
-/** 업데이트 확인 대상(표 행 순서 고정: app → pwsh → psmux → claude). 이름은 고유명사라 번역하지 않는다. */
-export type UpdateItemId = 'app' | 'pwsh' | 'psmux' | 'claude';
+/** 업데이트 확인 대상(표 행 순서 고정: app → pixel → pwsh → psmux → claude). pixel은 그 추가 기능이 설치돼 있을 때만. 이름은 고유명사라 번역하지 않는다. */
+export type UpdateItemId = 'app' | 'pixel' | 'pwsh' | 'psmux' | 'claude';
+/** 실행 단계 없이 GitHub 릴리스 페이지만 여는 행. */
+export type UpdateReleaseId = 'app' | 'pixel';
 /** 업데이트 실행 단계(실행 순서 고정: claude → psmux → pwsh). app은 릴리스 페이지만 연다. */
 export type UpdateStepId = 'claude' | 'psmux' | 'pwsh';
-/** 행 상태: 확인 전 / 확인 중 / 최신 / 업데이트 가능 / 미설치 / 확인 실패. */
-export type UpdateRowStatus = 'unknown' | 'checking' | 'latest' | 'available' | 'notInstalled' | 'failed';
+/** 행 상태: 확인 전 / 확인 중 / 최신 / 업데이트 가능 / 설치됨·적용 대기(PowerShell 7 MSIX, 창을 모두 닫으면 완료) / 미설치 / 확인 실패. */
+export type UpdateRowStatus = 'unknown' | 'checking' | 'latest' | 'available' | 'pending' | 'notInstalled' | 'failed';
 /** 확인 실패 사유(렌더러가 about.reason.*로 번역). */
 export type UpdateFailReason = 'timeout' | 'network' | 'rateLimited' | 'wingetMissing' | 'unexpected';
 
 /** 업데이트 표 한 행. 버전이 없으면 null(— 표시). */
 export interface UpdateRowDto {
   id: UpdateItemId;
+  /** 추가 기능 행의 표시 이름(manifest name). 없으면 고정 이름. */
+  name?: string;
   installed: string | null;
   latest: string | null;
   status: UpdateRowStatus;
@@ -517,7 +521,7 @@ export interface CtdApi {
   onAccount(cb: (a: AccountDto) => void): Unsub;
   /** 업데이트 표·실행 상태(24시간 캐시가 있으면 그 결과 포함). 네트워크·명령 호출 없음. */
   updateState(): Promise<UpdateStateDto>;
-  /** 업데이트 확인(캐시 무시, 4개 항목 병렬). 진행 중이면 같은 확인을 기다린다. */
+  /** 업데이트 확인(캐시 무시, 모든 항목 병렬). 진행 중이면 같은 확인을 기다린다. */
   checkUpdates(): Promise<UpdateStateDto>;
   /** 업데이트 전에 닫아야 하는 psmux 세션 수("열린 psmux 세션…" 목록 전체, 앱 밖 세션 포함). 조회 실패면 ok=false. */
   updateSessionCount(): Promise<{ ok: boolean; count: number }>;
@@ -525,8 +529,8 @@ export interface CtdApi {
   startUpdate(steps: UpdateStepId[]): Promise<UpdateStartDto>;
   /** 실행 중지: 현재 프로세스 종료, 남은 단계 미실행. */
   stopUpdate(): void;
-  /** Rich psmux 릴리스 페이지를 기본 브라우저로(주소는 main 고정값). */
-  openReleasePage(): Promise<boolean>;
+  /** Rich psmux(기본) 또는 추가 기능의 릴리스 페이지를 기본 브라우저로(주소는 main 고정값, 알 수 없는 id는 false). */
+  openReleasePage(id?: UpdateReleaseId): Promise<boolean>;
   /** 터미널 링크를 기본 브라우저로(main이 http·https만 허용, 그 외는 false). */
   openLink(url: string): Promise<boolean>;
   onUpdateState(cb: (s: UpdateStateDto) => void): Unsub;

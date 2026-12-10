@@ -449,6 +449,7 @@ export const tr: Dict = {
   'about.status.notInstalled': 'Yüklü değil',
   'about.status.failed': 'Denetlenemedi',
   'about.status.checking': 'Denetleniyor…',
+  'about.status.pending': 'Yüklendi. Tamamlamak için tüm PowerShell pencerelerini kapatın.',
   'about.update.select': '{name} güncelleştirmesi',
   'about.update.detail': 'Güncelleştirme kullanılabilir — {installed} → {latest}',
   'about.checkNow': 'Güncelleştirmeleri denetle',

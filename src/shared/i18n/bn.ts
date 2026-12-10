@@ -447,6 +447,7 @@ export const bn: Dict = {
   'about.status.notInstalled': 'ইনস্টল করা নেই',
   'about.status.failed': 'যাচাই করা যায়নি',
   'about.status.checking': 'যাচাই করা হচ্ছে…',
+  'about.status.pending': 'ইনস্টল হয়েছে। শেষ করতে সব PowerShell উইন্ডো বন্ধ করুন।',
   'about.update.select': '{name} আপডেট করুন',
   'about.update.detail': 'আপডেট উপলব্ধ — {installed} → {latest}',
   'about.checkNow': 'আপডেট যাচাই করুন',

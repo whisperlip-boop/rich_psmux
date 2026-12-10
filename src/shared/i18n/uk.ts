@@ -500,6 +500,7 @@ export const uk: Dict = {
   'about.status.notInstalled': 'Не встановлено',
   'about.status.failed': 'Помилка перевірки',
   'about.status.checking': 'Перевірка…',
+  'about.status.pending': 'Встановлено — закрийте всі вікна PowerShell',
   'about.update.select': 'Оновити {name}',
   'about.update.detail': 'Доступне оновлення — {installed} → {latest}',
   'about.checkNow': 'Перевірити оновлення',

@@ -458,6 +458,7 @@ export const fil: Dict = {
   'about.status.notInstalled': 'Hindi naka-install',
   'about.status.failed': 'Nabigo ang pagsuri',
   'about.status.checking': 'Sinusuri…',
+  'about.status.pending': 'Na-install na. Isara ang lahat ng PowerShell window para matapos.',
   'about.update.select': 'I-update ang {name}',
   'about.update.detail': 'May update — {installed} → {latest}',
   'about.checkNow': 'Suriin kung may update',

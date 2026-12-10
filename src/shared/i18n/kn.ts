@@ -447,6 +447,7 @@ export const kn: Dict = {
   'about.status.notInstalled': 'ಸ್ಥಾಪಿಸಲಾಗಿಲ್ಲ',
   'about.status.failed': 'ಪರಿಶೀಲನೆ ವಿಫಲವಾಗಿದೆ',
   'about.status.checking': 'ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…',
+  'about.status.pending': 'ಸ್ಥಾಪಿಸಲಾಗಿದೆ. ಎಲ್ಲಾ PowerShell ವಿಂಡೋಗಳನ್ನು ಮುಚ್ಚಿ.',
   'about.update.select': '{name} ನವೀಕರಿಸು',
   'about.update.detail': 'ನವೀಕರಣ ಲಭ್ಯವಿದೆ — {installed} → {latest}',
   'about.checkNow': 'ನವೀಕರಣಗಳಿಗಾಗಿ ಪರಿಶೀಲಿಸು',

@@ -445,6 +445,7 @@ export const zhTW: Dict = {
   'about.status.notInstalled': '未安裝',
   'about.status.failed': '檢查失敗',
   'about.status.checking': '正在檢查…',
+  'about.status.pending': '已安裝，關閉所有 PowerShell 視窗後生效',
   'about.update.select': '更新 {name}',
   'about.update.detail': '有可用的更新：{installed} → {latest}',
   'about.checkNow': '檢查更新',

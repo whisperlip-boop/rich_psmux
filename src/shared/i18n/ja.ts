@@ -441,6 +441,7 @@ export const ja: Dict = {
   'about.status.notInstalled': '未インストール',
   'about.status.failed': '確認に失敗',
   'about.status.checking': '確認中…',
+  'about.status.pending': 'インストール済み。PowerShellをすべて閉じると完了',
   'about.update.select': '{name}をアップデート',
   'about.update.detail': 'アップデート可能：{installed} → {latest}',
   'about.checkNow': 'アップデートを確認',

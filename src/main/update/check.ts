@@ -142,6 +142,29 @@ function parseWingetRow(rest: string): CheckResult {
   return failed('unexpected', installed);
 }
 
+/**
+ * MSIX 설치가 끝났지만 등록 대기인지: winget이 '업데이트 가능'(설치 I → 최신 L)이라 하는데 WindowsApps에 I·L 패키지 폴더가 모두 있으면
+ * 새 패키지는 내려받아 두었고 실행 중인 프로세스 때문에 등록만 미뤄진 상태다 → 'pending'(다시 실행해도 바뀌지 않으므로 단계로 내지 않는다).
+ * I 폴더도 요구하는 까닭: MSI 설치 + 다른 사용자·Store의 L 패키지만 있는 경우를 대기로 오판해 실제 업데이트를 숨기지 않게.
+ * 폴더 이름은 `<패키지>_<4마디 버전>_<아키텍처>__<게시자 ID>`. 목록을 못 읽었으면(names = null) 결과를 그대로 둔다.
+ *
+ * Args:
+ *   r: winget 확인 결과.
+ *   names: WindowsApps 폴더의 항목 이름(읽지 못했으면 null).
+ *   pkg: MSIX 패키지 이름(예: 'Microsoft.PowerShell').
+ */
+export function stagedPending(r: CheckResult, names: readonly string[] | null, pkg: string): CheckResult {
+  if (r.status !== 'available' || names === null) return r;
+  const has = (ver: string | null): boolean => {
+    const v = normalizeVersion(ver);
+    // MSIX 버전은 숫자 4마디뿐: prerelease·5마디는 폴더 이름과 맞출 수 없다
+    if (v === null || !/^\d+(?:\.\d+){0,3}$/.test(v)) return false;
+    const prefix = `${pkg}_${[...v.split('.'), '0', '0', '0'].slice(0, 4).map(Number).join('.')}_`.toLowerCase();
+    return names.some((n) => n.toLowerCase().startsWith(prefix));
+  };
+  return has(r.installed) && has(r.latest) ? { ...r, status: 'pending' } : r;
+}
+
 /** `claude --version` 첫 줄의 버전(예: "2.1.317 (Claude Code)" → "2.1.317"). 형식이 다르면 null. */
 export function parseClaudeVersion(stdout: string): string | null {
   const first = stdout.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';

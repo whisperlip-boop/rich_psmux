@@ -45,7 +45,7 @@ import { classifySessions, isAppSessionName, parseListSessions, selectRestorable
 import { DEFAULT_SETTINGS, leadCommandError, pushRecent, SettingsStore, validateSettings, type Settings } from './settings';
 import { movableSummary, moveToTrash, planTrash, trashOrder } from './trash';
 import { autoRefreshUsage, UsageTracker } from './usage';
-import { RELEASE_PAGE_URL, UpdateService } from './update/service';
+import { releasePageUrl, UpdateService } from './update/service';
 import { USAGE_FILE } from './usageFile';
 
 // 앱 데이터 = %APPDATA%\rich-psmux (package.json name과 같음, 명시적으로 고정)
@@ -151,6 +151,8 @@ const updates = new UpdateService({
     return closeAllSessionsForUpdate();
   },
   onState: (s: UpdateStateDto) => send('update:state', s), onOutput: (d: Uint8Array) => send('update:output', d),
+  // 확인할 때마다 폴더를 다시 읽는다(설치·제거가 재시작 없이 다음 확인에 반영). 안전 모드면 추가 기능 행 없음
+  addon: () => (noAddons ? null : loadAddon(addonRoot, app.getVersion(), true)?.manifest ?? null),
 });
 /** 업데이트가 psmux를 쓰지 못하게 막는 동안의 안내(현재 UI 언어). */
 const updateBusyError = (): string => tr('update.busy');
@@ -175,7 +177,8 @@ const AUTO = {
 // --no-addons·RICH_PSMUX_NO_ADDONS=1: 안전 모드. RICH_PSMUX_ADDON_DIR: 개발용 폴더(설치본에서는 무시)
 const noAddons = process.argv.includes('--no-addons') || process.env.RICH_PSMUX_NO_ADDONS === '1';
 if (noAddons) log('info', 'addons disabled (--no-addons)');
-const addon = noAddons ? null : loadAddon(devEnv.RICH_PSMUX_ADDON_DIR ? resolve(devEnv.RICH_PSMUX_ADDON_DIR) : join(dataDir, 'addons'), app.getVersion());
+const addonRoot = devEnv.RICH_PSMUX_ADDON_DIR ? resolve(devEnv.RICH_PSMUX_ADDON_DIR) : join(dataDir, 'addons');
+const addon = noAddons ? null : loadAddon(addonRoot, app.getVersion());
 if (addon) protocol.registerSchemesAsPrivileged([{ scheme: ADDON_SCHEME, privileges: { standard: true, secure: true } }]);
 
 /** 붙여넣기 이미지 바이트 상한(메모리·디스크 보호). */
@@ -1563,11 +1566,16 @@ function registerIpc(): void {
   });
   ipcMain.handle('update:start', (_e, steps: unknown) => updates.start(steps));
   ipcMain.on('update:stop', () => updates.stop());
-  // 주소는 고정값(응답의 html_url 등 외부 값을 열지 않는다)
-  ipcMain.handle('update:openRelease', async () => {
+  // 주소는 고정값(응답의 html_url 등 외부 값을 열지 않는다). renderer는 행 id만 보낸다
+  ipcMain.handle('update:openRelease', async (_e, id: unknown) => {
+    const url = releasePageUrl(id);
+    if (!url) {
+      log('warn', 'update: release page refused (unknown id)');
+      return false;
+    }
     try {
-      await shell.openExternal(RELEASE_PAGE_URL);
-      log('info', 'update: release page opened');
+      await shell.openExternal(url);
+      log('info', `update: release page opened (${typeof id === 'string' ? id : 'app'})`);
       return true;
     } catch (e) {
       log('warn', `update: release page open failed: ${errMsg(e)}`);

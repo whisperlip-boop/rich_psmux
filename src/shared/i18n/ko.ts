@@ -473,6 +473,7 @@ export const ko = {
   'about.status.notInstalled': '미설치',
   'about.status.failed': '확인 실패',
   'about.status.checking': '확인 중…',
+  'about.status.pending': '설치됨. 모든 PowerShell 창을 닫으면 완료됩니다',
   'about.update.select': '{name} 업데이트',
   'about.update.detail': '업데이트 가능 — {installed} → {latest}',
   'about.checkNow': '업데이트 확인',

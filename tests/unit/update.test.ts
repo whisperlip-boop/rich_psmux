@@ -10,10 +10,10 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { UpdateRunDto, UpdateStepId } from '../../src/shared/api';
 import {
   compareVersions, httpFailReason, isNetworkFail, judge, normalizeVersion, offlineDowngrade, parseClaudeVersion, parseGithubLatest, parseNpmLatest, parseWingetList,
-  WINGET_NO_APPLICATIONS_FOUND, withTimeout,
+  stagedPending, WINGET_NO_APPLICATIONS_FOUND, withTimeout,
 } from '../../src/main/update/check';
 import { orderSteps, settleAfterAbort, UpdateRunner } from '../../src/main/update/runner';
-import { CACHE_TTL_MS, parseCache, UpdateService, type UpdateDeps } from '../../src/main/update/service';
+import { CACHE_TTL_MS, parseCache, releasePageUrl, UpdateService, type UpdateDeps } from '../../src/main/update/service';
 
 vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
 
@@ -213,6 +213,53 @@ describe('캐시 검증', () => {
     expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [{ ...rows[0], status: 'checking' }, ...rows.slice(1)] }, '1.0.0', now)).toBeNull();
     expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [{ ...rows[0], reason: 'oops' }, ...rows.slice(1)] }, '1.0.0', now)).toBeNull();
     expect(parseCache('x', '1.0.0', now)).toBeNull();
+  });
+
+  it('추가 기능 행은 있으면 이름과 함께 app 다음, 없어도 유효. pending 행이 있으면 캐시 전체를 버린다(시작 시 다시 확인)', () => {
+    const px = { id: 'pixel', name: 'Pixel', installed: '1.0.0', latest: '1.0.1', status: 'available' };
+    const c = parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [...rows, px] }, '1.0.0', now);
+    expect(c?.rows.map((r) => r.id)).toEqual(['app', 'pixel', 'pwsh', 'psmux', 'claude']);
+    expect(c?.rows[1].name).toBe('Pixel');
+    const pend = rows.map((r) => (r.id === 'pwsh' ? { ...r, latest: '7.7.1.0', status: 'pending' } : r));
+    expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: pend }, '1.0.0', now)).toBeNull();
+    expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [...rows, { ...px, name: 5 }] }, '1.0.0', now)).toBeNull();
+    // 이름은 추가 기능 행만, 빈 이름 거부
+    expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [...rows, { ...px, name: ' ' }] }, '1.0.0', now)).toBeNull();
+    expect(parseCache({ v: 1, checkedAt: now, appVersion: '1.0.0', rows: [{ ...rows[0], name: 'Evil' }, ...rows.slice(1)] }, '1.0.0', now)).toBeNull();
+  });
+});
+
+describe('PowerShell 7 MSIX 등록 대기(pending)', () => {
+  const avail = { installed: '7.7.0.0', latest: '7.7.1.0', status: 'available' as const };
+  const names = ['Microsoft.PowerShell_2026.1204.1957.0_neutral_~_8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe'];
+
+  it('설치·최신 버전 폴더가 모두 있으면 pending, 최신 폴더가 없거나 최신 폴더만 있으면(MSI + 다른 사용자의 MSIX) 그대로', () => {
+    expect(stagedPending(avail, names, PWSH)).toEqual({ ...avail, status: 'pending' });
+    expect(stagedPending(avail, names.slice(0, 2), PWSH)).toEqual(avail);
+    expect(stagedPending(avail, [names[0], names[2]], PWSH)).toEqual(avail);
+  });
+
+  it('3마디 버전은 4마디로 맞춘다, 대소문자 무시, 다른 패키지·버전 접두는 맞지 않음', () => {
+    const old = 'Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe';
+    expect(stagedPending({ installed: '7.7.0', latest: '7.7.1', status: 'available' }, names, PWSH).status).toBe('pending');
+    expect(stagedPending(avail, ['microsoft.powershell_7.7.0.0_arm64__8wekyb3d8bbwe', 'microsoft.powershell_7.7.1.0_arm64__8wekyb3d8bbwe'], PWSH).status).toBe('pending');
+    expect(stagedPending(avail, [old, 'Microsoft.PowerShellPreview_7.7.1.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell-LTS_7.7.1.0_x64__x', 'Microsoft.PowerShell_7.7.1.01_x64__x'], PWSH).status).toBe('available');
+    expect(stagedPending({ ...avail, latest: '7.7.1.0-rc1' }, [old, 'Microsoft.PowerShell_7.7.1.0_x64__x'], PWSH).status).toBe('available');
+  });
+
+  it('목록을 못 읽었거나(null) 업데이트 가능이 아니면 그대로', () => {
+    expect(stagedPending(avail, null, PWSH)).toBe(avail);
+    const latest = { installed: '7.7.1.0', latest: '7.7.1.0', status: 'latest' as const };
+    expect(stagedPending(latest, names, PWSH)).toBe(latest);
+  });
+});
+
+describe('릴리스 페이지 주소', () => {
+  it('app(기본)·pixel만 고정 주소, 그 밖은 null', () => {
+    expect(releasePageUrl()).toBe('https://github.com/whisperlip-boop/rich_psmux/releases/latest');
+    expect(releasePageUrl('app')).toBe('https://github.com/whisperlip-boop/rich_psmux/releases/latest');
+    expect(releasePageUrl('pixel')).toBe('https://github.com/whisperlip-boop/pixel_psmux/releases/latest');
+    for (const bad of ['pwsh', 'toString', '__proto__', null, 1, 'https://evil.example']) expect(releasePageUrl(bad)).toBeNull();
   });
 });
 
@@ -436,6 +483,131 @@ X ${id} ${v} winget
     const svc = service(async () => true, { resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl });
     const st = await svc.check();
     expect(st.rows.map((r) => `${r.id}:${r.status}`)).toEqual(['app:latest', 'pwsh:latest', 'psmux:latest', 'claude:notInstalled']);
+  });
+
+  const winRow = (id: string, rest: string): string => `Name Id Version Available Source
+----
+X ${id} ${rest}
+`;
+  /** GitHub 저장소별 태그(그 밖 저장소·npm은 고정값). */
+  const fetchTags = (tags: Record<string, string>): typeof fetch => (async (url: string) => {
+    const repo = Object.keys(tags).find((r) => String(url).includes(`/repos/${r}/`));
+    return new Response(JSON.stringify(repo ? { tag_name: tags[repo] } : { version: '2.1.317' }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  it('PowerShell 7: winget은 업데이트 가능이지만 새 버전 폴더가 이미 있으면 pending, 실행 요청은 거부', async () => {
+    const execWinget = async (_w: string, args: string[]) => ({
+      code: 0, out: args[2] === PWSH ? winRow(PWSH, '7.7.0.0 7.7.1.0 winget') + `X ${PWSH} 7.6.10.0 winget\n` : winRow(PSMUX, '3.4.0 winget'), timedOut: false,
+    });
+    const svc = service(async () => true, {
+      resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }),
+      listWindowsApps: () => ['Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe'],
+    });
+    const st = await svc.check();
+    expect(st.rows.find((r) => r.id === 'pwsh')).toMatchObject({ status: 'pending', installed: '7.7.0.0', latest: '7.7.1.0' });
+    await expect(svc.start(['pwsh'])).resolves.toEqual({ ok: false, error: 'invalid' });
+  });
+
+  it('PowerShell 7: 폴더 목록을 못 읽으면 지금처럼 업데이트 가능', async () => {
+    const execWinget = async () => ({ code: 0, out: winRow(PWSH, '7.7.0.0 7.7.1.0 winget'), timedOut: false });
+    const svc = service(async () => true, {
+      resolveWinget: async () => 'C:\fake\winget.exe', execWinget, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': 'v1.0.0' }), listWindowsApps: () => null,
+    });
+    expect((await svc.check()).rows.find((r) => r.id === 'pwsh')?.status).toBe('available');
+  });
+
+  it('Pixel 추가 기능: 설치돼 있으면 app 다음 행(manifest 이름·버전, v 태그 비교), 제거되면 다음 확인에서 행이 없다', async () => {
+    let addon: { id: string; name: string; version: string } | null = { id: 'pixel', name: 'Pixel psmux', version: '1.0.0' };
+    const svc = service(async () => true, { addon: () => addon, fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': '1.0.0', 'whisperlip-boop/pixel_psmux': 'v1.0.1' }) });
+    expect(svc.state().rows.map((r) => r.id)).toEqual(['app', 'pwsh', 'psmux', 'claude']);
+    let st = await svc.check();
+    expect(st.rows.map((r) => r.id)).toEqual(['app', 'pixel', 'pwsh', 'psmux', 'claude']);
+    expect(st.rows[1]).toEqual({ id: 'pixel', name: 'Pixel psmux', installed: '1.0.0', latest: '1.0.1', status: 'available' });
+    expect(st.rows[0].status).toBe('latest');
+    await expect(svc.start(['pixel'])).resolves.toEqual({ ok: false, error: 'invalid' }); // 실행 단계가 아니다
+    addon = { id: 'pixel', name: 'Pixel psmux', version: '1.0.1' };
+    st = await svc.check();
+    expect(st.rows[1]).toMatchObject({ id: 'pixel', status: 'latest' });
+    addon = null;
+    st = await svc.check();
+    expect(st.rows.map((r) => r.id)).toEqual(['app', 'pwsh', 'psmux', 'claude']);
+  });
+
+  it('Pixel 추가 기능: 오프라인이면 앱 행과 같이 확인 실패(network), 설치 버전 유지. 모르는 추가 기능 id는 행 없음', async () => {
+    const svc = service(async () => true, { addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.0' }) });
+    const st = await svc.check();
+    expect(st.rows[1]).toMatchObject({ id: 'pixel', status: 'failed', reason: 'network', installed: '1.0.0' });
+    const other = service(async () => true, { addon: () => ({ id: 'other', name: 'Other', version: '1.0.0' }) });
+    expect((await other.check()).rows.map((r) => r.id)).not.toContain('pixel');
+  });
+
+  /** 지정한 캐시 행으로 서비스를 만든다(그 밖은 service()와 같음). */
+  function cached(rows: unknown[], extra: Partial<UpdateDeps> = {}): UpdateService {
+    const cacheFile = join(tmp, `c${seq++}.json`);
+    writeFileSync(cacheFile, JSON.stringify({ v: 1, checkedAt: Date.now() - 1000, appVersion: '1.0.0', rows }));
+    return new UpdateService({
+      appVersion: '1.0.0', cacheFile, closeSessions: async () => true, resolveClaude: async () => null, resolveWinget: async () => null,
+      onState: () => undefined, onOutput: () => undefined, fetchImpl: (async () => { throw new TypeError('offline'); }) as typeof fetch, ...extra,
+    });
+  }
+  const base = [
+    { id: 'app', installed: '1.0.0', latest: '1.0.0', status: 'latest' },
+    { id: 'pwsh', installed: '7.7.0.0', latest: '7.7.0.0', status: 'latest' },
+    { id: 'psmux', installed: '3.4.0', latest: '3.4.0', status: 'latest' },
+    { id: 'claude', installed: '2.1.317', latest: '2.1.317', status: 'latest' },
+  ];
+  const pxRow = { id: 'pixel', name: 'Pixel', installed: '1.0.0', latest: '1.0.1', status: 'available' };
+
+  it('시작: 캐시의 Pixel 행이 설치 버전과 같으면 캐시를 쓴다(조회 없음, 배너 수에 포함)', () => {
+    const fetchImpl = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;
+    const svc = cached([...base, pxRow], { addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.0' }), fetchImpl });
+    svc.startup(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(svc.state()).toMatchObject({ startupAvailable: 1, checking: false });
+  });
+
+  it('시작: Pixel을 업데이트했으면(설치 버전이 캐시와 다름) 캐시를 버리고 다시 확인한다', async () => {
+    const svc = cached([...base, pxRow], {
+      addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.1' }),
+      fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': '1.0.0', 'whisperlip-boop/pixel_psmux': 'v1.0.1' }),
+    });
+    svc.startup(true);
+    await vi.waitFor(() => expect(svc.state().startupAvailable).not.toBeNull());
+    expect(svc.state().rows[1]).toMatchObject({ id: 'pixel', installed: '1.0.1', status: 'latest' });
+    expect(svc.state().startupAvailable).toBe(0);
+  });
+
+  it('시작: 제거된 추가 기능 행·새로 설치된 추가 기능은 캐시를 버린다(시작 시 확인이 꺼져 있어도 낡은 행을 보이지 않음)', () => {
+    const removed = cached([...base, pxRow], { addon: () => null });
+    removed.startup(false);
+    expect(removed.state().checkedAt).toBeNull();
+    expect(removed.state().rows.map((r) => `${r.id}:${r.status}`)).toEqual(['app:unknown', 'pwsh:unknown', 'psmux:unknown', 'claude:unknown']);
+    const added = cached(base, { addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.0' }) });
+    added.startup(false);
+    expect(added.state().checkedAt).toBeNull();
+  });
+
+  it('시작: pending 행이 든 캐시는 읽지 않는다(창을 닫고 재시작하면 다시 확인)', () => {
+    const svc = cached(base.map((r) => (r.id === 'pwsh' ? { ...r, latest: '7.7.1.0', status: 'pending' } : r)));
+    expect(svc.state().checkedAt).toBeNull();
+    expect(svc.state().rows.find((r) => r.id === 'pwsh')?.status).toBe('unknown');
+  });
+
+  it('Pixel: 설치가 최신 릴리스보다 높으면 최신, Pixel 저장소만 404·403이면 그 행만 실패(network·rateLimited)', async () => {
+    const one = service(async () => true, {
+      addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.1.0' }),
+      fetchImpl: fetchTags({ 'whisperlip-boop/rich_psmux': '1.0.0', 'whisperlip-boop/pixel_psmux': 'v1.0.1' }),
+    });
+    expect((await one.check()).rows[1]).toMatchObject({ id: 'pixel', installed: '1.1.0', latest: '1.0.1', status: 'latest' });
+    for (const [code, reason] of [[404, 'network'], [403, 'rateLimited']] as const) {
+      const fetchImpl = (async (url: string) => (String(url).includes('/pixel_psmux/')
+        ? new Response('{}', { status: code })
+        : new Response(JSON.stringify(String(url).includes('github') ? { tag_name: 'v1.0.0' } : { version: '2.1.317' })))) as unknown as typeof fetch;
+      const svc = service(async () => true, { addon: () => ({ id: 'pixel', name: 'Pixel', version: '1.0.0' }), fetchImpl });
+      const st = await svc.check();
+      expect(st.rows[0]).toMatchObject({ id: 'app', status: 'latest' });
+      expect(st.rows[1]).toMatchObject({ id: 'pixel', status: 'failed', reason, installed: '1.0.0' });
+    }
   });
 
   it('Claude Code만이면 세션을 닫지 않고 잠그지도 않는다, 업데이트 가능이 아닌 단계는 거부', async () => {

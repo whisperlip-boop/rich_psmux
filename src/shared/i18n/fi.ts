@@ -454,6 +454,7 @@ export const fi: Dict = {
   'about.status.notInstalled': 'Ei asennettu',
   'about.status.failed': 'Tarkistus epäonnistui',
   'about.status.checking': 'Tarkistetaan…',
+  'about.status.pending': 'Asennettu. Viimeistele sulkemalla kaikki PowerShell-ikkunat.',
   'about.update.select': 'Päivitä {name}',
   'about.update.detail': 'Päivitys saatavilla – {installed} → {latest}',
   'about.checkNow': 'Tarkista päivitykset',

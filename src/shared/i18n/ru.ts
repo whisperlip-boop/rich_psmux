@@ -502,6 +502,7 @@ export const ru: Dict = {
   'about.status.notInstalled': 'Не установлено',
   'about.status.failed': 'Ошибка проверки',
   'about.status.checking': 'Проверка…',
+  'about.status.pending': 'Установлено — закройте все окна PowerShell',
   'about.update.select': 'Обновить {name}',
   'about.update.detail': 'Доступно обновление — {installed} → {latest}',
   'about.checkNow': 'Проверить обновления',

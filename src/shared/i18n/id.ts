@@ -442,6 +442,7 @@ export const id: Dict = {
   'about.status.notInstalled': 'Tidak terinstal',
   'about.status.failed': 'Pemeriksaan gagal',
   'about.status.checking': 'Memeriksa…',
+  'about.status.pending': 'Terinstal. Tutup semua jendela PowerShell untuk menyelesaikannya.',
   'about.update.select': 'Perbarui {name}',
   'about.update.detail': 'Pembaruan tersedia — {installed} → {latest}',
   'about.checkNow': 'Periksa pembaruan',

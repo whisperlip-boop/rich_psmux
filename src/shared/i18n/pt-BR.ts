@@ -466,6 +466,7 @@ export const ptBR: Dict = {
   'about.status.notInstalled': 'Não instalado',
   'about.status.failed': 'Falha ao verificar',
   'about.status.checking': 'Verificando…',
+  'about.status.pending': 'Instalado. Feche todas as janelas do PowerShell para concluir.',
   'about.update.select': 'Atualizar {name}',
   'about.update.detail': 'Atualização disponível — {installed} → {latest}',
   'about.checkNow': 'Verificar atualizações',

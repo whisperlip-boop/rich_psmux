@@ -445,6 +445,7 @@ export const zhCN: Dict = {
   'about.status.notInstalled': '未安装',
   'about.status.failed': '检查失败',
   'about.status.checking': '正在检查…',
+  'about.status.pending': '已安装，关闭所有 PowerShell 窗口后生效',
   'about.update.select': '更新 {name}',
   'about.update.detail': '有可用更新：{installed} → {latest}',
   'about.checkNow': '检查更新',

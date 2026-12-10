@@ -451,6 +451,7 @@ export const nb: Dict = {
   'about.status.notInstalled': 'Ikke installert',
   'about.status.failed': 'Kontrollen mislyktes',
   'about.status.checking': 'Kontrollerer…',
+  'about.status.pending': 'Installert. Lukk alle PowerShell-vinduer for å fullføre.',
   'about.update.select': 'Oppdater {name}',
   'about.update.detail': 'Oppdatering tilgjengelig – {installed} → {latest}',
   'about.checkNow': 'Se etter oppdateringer',

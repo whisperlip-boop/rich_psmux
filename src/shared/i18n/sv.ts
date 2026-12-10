@@ -444,6 +444,7 @@ export const sv: Dict = {
   'about.status.notInstalled': 'Inte installerad',
   'about.status.failed': 'Kontrollen misslyckades',
   'about.status.checking': 'Kontrollerar…',
+  'about.status.pending': 'Installerad. Stäng alla PowerShell-fönster.',
   'about.update.select': 'Uppdatera {name}',
   'about.update.detail': 'Uppdatering tillgänglig – {installed} → {latest}',
   'about.checkNow': 'Sök efter uppdateringar',

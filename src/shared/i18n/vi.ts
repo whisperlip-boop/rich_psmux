@@ -443,6 +443,7 @@ export const vi: Dict = {
   'about.status.notInstalled': 'Chưa cài đặt',
   'about.status.failed': 'Kiểm tra không thành công',
   'about.status.checking': 'Đang kiểm tra…',
+  'about.status.pending': 'Đã cài đặt — hãy đóng mọi cửa sổ PowerShell.',
   'about.update.select': 'Cập nhật {name}',
   'about.update.detail': 'Có bản cập nhật — {installed} → {latest}',
   'about.checkNow': 'Kiểm tra bản cập nhật',

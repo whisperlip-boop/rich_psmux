@@ -448,6 +448,7 @@ export const ta: Dict = {
   'about.status.notInstalled': 'நிறுவப்படவில்லை',
   'about.status.failed': 'சரிபார்ப்பு தோல்வியடைந்தது',
   'about.status.checking': 'சரிபார்க்கிறது…',
+  'about.status.pending': 'நிறுவப்பட்டது. அனைத்து PowerShell சாளரங்களையும் மூடவும்.',
   'about.update.select': '{name} புதுப்பிப்பு',
   'about.update.detail': 'புதுப்பிப்பு கிடைக்கிறது — {installed} → {latest}',
   'about.checkNow': 'புதுப்பிப்பைச் சரிபார்',
