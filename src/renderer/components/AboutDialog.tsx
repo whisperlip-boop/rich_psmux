@@ -166,6 +166,7 @@ ${why}` : label} aria-describedby={why ? `upd-why-${r.id}` : undefined}>
     <div class="modal" onClick={onClose}>
       <div class="modal__box about" role="dialog" aria-modal="true" aria-label={t('about.title')} onClick={(e) => e.stopPropagation()}>
         <h2>Rich psmux</h2>
+        <div class="modal__body">
         <table>
           <tbody>
             <tr><th>{t('about.version')}</th><td>{info?.version ?? '-'}</td></tr>
@@ -217,6 +218,7 @@ ${why}` : label} aria-describedby={why ? `upd-why-${r.id}` : undefined}>
         {/* 다른 앱 정보 창에서 시작한 세션 닫기가 진행 중(대화상자를 닫았다 다시 연 경우) */}
         {state?.starting && !starting && !ask && <p class="about__meta" role="status">{t('update.closing')}</p>}
         {msg && <p class="about__meta" role="status">{msg}</p>}
+        </div>
         <div class="modal__actions">
           <button class="btn-secondary" disabled={locked} aria-busy={checking ? 'true' : undefined} onClick={check}>
             {checking && <span class="about__spin about__spin--btn" aria-hidden="true" />}{t('about.checkNow')}

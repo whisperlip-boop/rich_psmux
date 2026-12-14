@@ -131,7 +131,13 @@ export function agentsDir(): string {
   return join(claudeHomeDir(), 'agents');
 }
 
-async function readJson(...segments: string[]): Promise<unknown | null> {
+/** 읽기 실패 사유 코드를 받는 콜백(없는 파일·폴더는 실패로 보지 않음, JSON 오류는 'EPARSE'). */
+type OnReadError = (code: string) => void;
+
+const readJson = (...segments: string[]): Promise<unknown | null> => readJsonReporting(segments);
+const listDir = (...segments: string[]): Promise<string[]> => listDirReporting(segments);
+
+async function readJsonReporting(segments: string[], onError?: OnReadError): Promise<unknown | null> {
   const p = resolveSafe(...segments);
   // Claude Code가 쓰는 도중이면 잘린 JSON일 수 있어 한 번만 다시 읽는다
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -141,15 +147,18 @@ async function readJson(...segments: string[]): Promise<unknown | null> {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'EISDIR') return null;
       if (attempt === 0) await new Promise((r) => setTimeout(r, 120));
+      else onError?.(code ?? 'EPARSE');
     }
   }
   return null;
 }
 
-async function listDir(...segments: string[]): Promise<string[]> {
+async function listDirReporting(segments: string[], onError?: OnReadError): Promise<string[]> {
   try {
     return await readdir(resolveSafe(...segments));
-  } catch {
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') onError?.(code ?? 'unknown');
     return [];
   }
 }
@@ -167,17 +176,20 @@ export async function findLeadSessionId(session: string, leadPaneId: string | nu
   return best?.sid ?? null;
 }
 
-/** 리드 칸 Claude Code(cli)의 pid 목록(sessions/<pid>.json 파일 이름 기준). 생존 여부는 호출부가 확인한다. */
-export async function leadSessionPids(session: string, leadPaneId: string | null): Promise<number[]> {
-  return (await leadSessionFiles(session, leadPaneId)).map((x) => x.pid);
+/**
+ * 리드 칸 Claude Code(cli)의 pid 목록(sessions/<pid>.json 파일 이름 기준). 생존 여부는 호출부가 확인한다.
+ * onError는 폴더·파일을 읽지 못했을 때 사유 코드(진단용, 내용·경로 없음)를 받는다.
+ */
+export async function leadSessionPids(session: string, leadPaneId: string | null, onError?: (code: string) => void): Promise<number[]> {
+  return (await leadSessionFiles(session, leadPaneId, onError)).map((x) => x.pid);
 }
 
 /** 리드 칸 tmux 필드와 맞는 cli 세션 파일. */
-async function leadSessionFiles(session: string, leadPaneId: string | null): Promise<{ pid: number; sid: string; at: number }[]> {
+async function leadSessionFiles(session: string, leadPaneId: string | null, onError?: OnReadError): Promise<{ pid: number; sid: string; at: number }[]> {
   const out: { pid: number; sid: string; at: number }[] = [];
-  for (const f of await listDir('sessions')) {
+  for (const f of await listDirReporting(['sessions'], onError)) {
     if (!/^\d+\.json$/.test(f)) continue;
-    const j = (await readJson('sessions', f)) as Record<string, unknown> | null;
+    const j = (await readJsonReporting(['sessions', f], onError)) as Record<string, unknown> | null;
     if (!j || !matchesLeadTmux(j.tmux, session, leadPaneId) || typeof j.sessionId !== 'string') continue;
     // 리드 칸의 환경을 물려받은 SDK 하위 프로세스(예: 메모리 관찰자, entrypoint "sdk-cli")는 리드가 아니다. 필드가 없는 옛 버전은 그대로 받는다
     if (j.entrypoint !== undefined && j.entrypoint !== 'cli') continue;

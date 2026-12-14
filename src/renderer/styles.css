@@ -335,12 +335,16 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .office__status-tool { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office__status-tool, .office__status-time { flex: none; font-family: var(--font-mono); font-size: 11px; }
 .office__status-time { color: var(--text-2); font-variant-numeric: tabular-nums; }
-/* 마지막 줄은 높이가 모자라면 먼저 줄어든다(카드 최소 96에서 위 줄이 밀려나지 않게) */
-.office__status-act { flex: 0 1 auto; min-height: 0; font-size: 11px; line-height: 1.35; color: var(--text-2); overflow: hidden; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 마지막 줄은 남는 높이를 다 쓰되(위 줄이 밀려나지 않게 min-height 0) 줄이 반쯤 잘리지 않게 들어가는 줄 수로 자른다: act가 자기 높이를 재는 컨테이너고,
+   span이 100cqh를 줄 높이로 나눠 내림한 값만큼만 그린다(+.05px는 1/64px 반올림 오차로 꼭 맞을 때 한 줄 잃는 것을 막음, 최소 1줄) */
+.office__status-act { flex: 1 1 0; min-height: 0; container-type: size; font-size: 11px; line-height: 1.35; color: var(--text-2); overflow: hidden; word-break: break-word; }
+.office__status-act > span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: max(1, round(down, (100cqh + .05px) / 1lh)); }
 .office__status-none { color: var(--text-2); }
 @container (max-height: 227.98px) { .office__status { display: none; } }
-/* 카드가 110보다 낮으면 마지막 줄을 한 줄로(두 줄째가 반쯤 잘리지 않게) */
-@container (max-height: 241.98px) { .office__status-act { -webkit-line-clamp: 1; } }
+/* 카드가 110보다 낮으면 마지막 줄을 한 줄로 */
+@container (max-height: 241.98px) { .office__status-act { max-height: 1lh; } }
+/* 위 줄을 다 그리고 한 줄이 못 들어가면(상태 이름이 두 줄인 최소 카드) 반쪽 줄 대신 통째로 숨긴다 */
+@container (height < calc(1lh - .1px)) { .office__status-act > span { display: none; } }
 .office__dock-body > .card { flex: 1 1 auto; }
 
 /* 카드 */
@@ -421,12 +425,17 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .modal__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .modal__actions .btn-secondary, .modal__actions .btn-danger, .modal__actions .btn-primary { margin-top: 16px; }
 .modal__actions .btn-primary { height: 32px; font-size: 13px; }
+/* 위아래 -4/+4는 첫·마지막 줄의 포커스 링(2px+offset 2px)이 잘리지 않게 한다. 제목·버튼 줄은 고정, 본문(.modal__body)만 스크롤(상자가 flex 열이고 max-height를 가진 대화상자). 좌우 -20/+20은 상자 안쪽 여백까지 본문을 넓혀 포커스 링이 잘리지 않고 스크롤바가 상자 가장자리에 붙게 한다.
+   첫 자식의 윗 여백은 본문이 BFC라 제목 아래 여백과 겹치지 않게 되므로 뺀다 */
+.modal__body { min-height: 0; overflow-y: auto; margin: -4px -20px; padding: 4px 20px; }
+.modal__body > :first-child { margin-top: 0; }
 .modal__note { margin: 4px 0 0; font-size: 12px; color: var(--text-2); max-width: 420px; }
 .rename { width: 420px; max-width: calc(100vw - 48px); }
 .rename input { width: 100%; box-sizing: border-box; }
 
 /* 설정 대화상자 */
-.settings { width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow-y: auto; }
+.settings { width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.settings > form { display: flex; flex-direction: column; min-height: 0; }
 .settings fieldset { border: 0; border-top: 1px solid var(--border); margin: 0; padding: 12px 0 4px; }
 .settings legend { padding: 0 8px 0 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
@@ -448,7 +457,8 @@ code { font-family: var(--font-mono); font-size: .9em; } /* 기본 monospace는 
 .btn-primary:disabled { opacity: .5; }
 
 /* 세션 목록·앱 정보 */
-.sessions { width: 420px; max-height: calc(100vh - 48px); overflow-y: auto; }
+.sessions { width: 420px; max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.sessions .modal__body:focus-visible { outline-offset: -2px; } /* 키보드로 스크롤하는 본문의 포커스 링은 안쪽에(상자 가장자리 밖으로 나가지 않게) */
 .sessions__label { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 8px 0 4px; }
 .sessions__list { list-style: none; margin: 0; padding: 0; }
 .sessions__item { width: 100%; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font-size: 13px; text-align: left; }
@@ -519,7 +529,7 @@ button:disabled .ico { background-color: var(--placeholder); }
 /* Agents 설정 */
 .ico--agents { mask-image: url(../img/agents.png); }
 .new-menu__lead { padding: 6px 12px 2px; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.agents { width: 600px; max-width: calc(100vw - 48px); max-height: calc(100vh - 80px); overflow-y: auto; }
+.agents { width: 600px; max-width: calc(100vw - 48px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; }
 .agents__verdict { border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; border: 1px solid var(--border); }
 .agents__verdict ul { margin: 0; padding-left: 18px; }
 .agents__verdict.is-ok { color: var(--st-working); }
@@ -565,7 +575,7 @@ button:disabled .ico { background-color: var(--placeholder); }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* 앱 정보: 업데이트 확인 표(ui-spec §9.1). 표 5열이 들어가도록 기본 상자(min 360)보다 넓게(상태 열에 sv·nb·de 상태 글자 ≈140px), 창이 낮으면 상자 안에서만 스크롤 */
-.modal__box.about { width: 600px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow-y: auto; box-sizing: border-box; padding: 16px 20px 20px; }
+.modal__box.about { width: 600px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 20px 20px; }
 .about__sep { height: 1px; background: var(--border); margin: 12px 0; }
 .about__sub { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .about__updates { width: 100%; border-collapse: collapse; table-layout: fixed; }

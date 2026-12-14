@@ -32,7 +32,7 @@ export function StatusCard({ name, status, visible }: StatusCardProps) {
       <div class="office__status-state"><StatusDot kind={state} /><span aria-hidden="true" title={statusLabel(state)}>{statusLabel(state)}</span></div>
       {state !== 'disconnected' && <div class={`office__status-tool${tool ? '' : ' office__status-none'}`} dir="auto" title={tool ?? undefined}>{tool ?? '—'}</div>}
       {since !== null && <div class="office__status-time">{formatElapsed(now - since)}</div>}
-      <div class={`office__status-act${last ? '' : ' office__status-none'}`} dir="auto" title={last ?? undefined}>{last ?? '—'}</div>
+      <div class={`office__status-act${last ? '' : ' office__status-none'}`} dir="auto"><span title={last ?? undefined}>{last ?? '—'}</span></div>
     </div>
   );
 }

@@ -221,6 +221,10 @@ export class TabSession extends EventEmitter {
    */
   private leadSawProgram: boolean;
   private leadExited = false;
+  /** 마지막 세션 파일 조회에서 찾은 리드 pid(도구 도중 종료 판단용, 리드 SessionStart에 비움). */
+  private leadPids: number[] = [];
+  /** 마지막으로 로그에 남긴 리드 조회 실패 이유(바뀔 때만 로그). */
+  private leadMiss: string | null = null;
   private terminating = false;
   private loginFailed = false;
   private readonly purpose: SessionPurpose;
@@ -458,7 +462,7 @@ export class TabSession extends EventEmitter {
     const r = await this.cmd(`display-message -p -t ${lead} '#{pane_current_command}'`);
     const now = r.ok ? (r.lines[0] ?? '').trim() : '';
     const shell = isShellCommand(now, this.opts.shell ?? null);
-    const alive = shell && (await this.leadClaudeAlive());
+    const alive = shell && ((await this.leadClaudeAlive()) || this.leadMidTool());
     if (!shell || alive) {
       log('info', `[${this.session}] lead restart skipped: pane ${lead} runs ${now || 'unknown'}${alive ? ', claude alive' : ''}`);
       // 칩은 내린 채 둔다. 확인만 실패했고 칸이 여전히 셸이면 다음 폴링에서 칩이 다시 뜬다
@@ -482,7 +486,7 @@ export class TabSession extends EventEmitter {
     const shell = isShellCommand(cmd, this.opts.shell ?? null);
     if (!shell) this.leadSawProgram = true;
     // pane_current_command는 가장 최근 하위 프로세스라 Claude가 hook·도구로 띄운 pwsh도 셸로 보인다
-    const alive = shell && this.leadSawProgram && this.purpose !== 'login' && (await this.leadClaudeAlive());
+    const alive = shell && this.leadSawProgram && this.purpose !== 'login' && ((await this.leadClaudeAlive()) || this.leadMidTool());
     // 기다리는 사이 restartLead가 감시를 새로 했을 수 있어 지금 값으로 다시 판정
     const exited = shell && this.leadSawProgram && this.purpose !== 'login' && !alive;
     if (exited === this.leadExited) return;
@@ -493,8 +497,28 @@ export class TabSession extends EventEmitter {
 
   /** 리드 칸에 등록된 Claude Code(sessions/<pid>.json) 프로세스가 살아 있는지. */
   private async leadClaudeAlive(): Promise<boolean> {
+    let readError: string | null = null;
+    const pids = await leadSessionPids(this.session, this.leadPaneId, (code) => { readError ??= code; });
     // shortcut: a same-user process that reuses the pid still counts as Claude, confirm image and creation time (as stopProcess does, src/main/index.ts:1254-1272) if that shows up
-    return (await leadSessionPids(this.session, this.leadPaneId)).some(pidOwnAlive);
+    const alive = pids.some(pidOwnAlive);
+    // 읽기 실패가 섞인 조회는 살아 있는 리드 파일을 빠뜨렸을 수 있어(남은 옛 파일의 죽은 pid만 보임) 캐시를 바꾸지 않는다
+    if (pids.length && (alive || !readError)) this.leadPids = pids;
+    // 살아 있는 리드를 못 찾은 이유(1.1.2 오탐 원인 미확정 진단). 바뀔 때만 1줄
+    const miss = alive ? null : readError ? `read error ${readError}` : pids.length ? 'registered pid not running' : 'no matching entry';
+    if (miss && miss !== this.leadMiss) log('info', `[${this.session}] lead Claude lookup on ${this.leadPaneId}: ${miss}`);
+    this.leadMiss = miss;
+    return alive;
+  }
+
+  /**
+   * 리드 칸 Claude가 도구를 실행 중인지(hook PreToolUse 뒤 끝 이벤트 전). 그동안 칸에 보이는 셸은 도구가 띄운 것이다.
+   * 마지막으로 찾은 리드 pid가 모두 죽었으면 도구 도중 비정상 종료로 보고 false.
+   */
+  private leadMidTool(): boolean {
+    const lead = this.leadPaneId;
+    if (!lead || !(this.hook.inTool[lead] > 0)) return false;
+    // shortcut: with no pid seen yet (no successful lookup since the lead started), a crash mid-tool keeps the banner hidden until the next turn-ending hook; record the pid from pollTeam's lookup if that shows up
+    return !this.leadPids.length || this.leadPids.some(pidOwnAlive);
   }
 
   /** 리드 --settings 파일: hook(승인 대기 감지)과 statusLine(사용량) 중 있는 것만 넣는다. */
@@ -804,6 +828,7 @@ export class TabSession extends EventEmitter {
       this.working.delete(id);
       delete this.hook.waiting[id];
       delete this.hook.done[id];
+      delete this.hook.inTool[id];
       this.noteQuickDeath(id);
     }
     const capStart = Date.now();
@@ -1186,6 +1211,8 @@ export class TabSession extends EventEmitter {
     }
     // 리드의 새 대화 시작(/clear·재개 등) → sessionId가 바뀌었을 수 있어 바로 다시 확인(묶음당 한 번)
     if (leadStarted) {
+      // 새로 뜬 리드일 수 있어 지난 pid로 도구 도중 종료를 판정하지 않게 한다
+      this.leadPids = [];
       this.lastTeamPoll = 0;
       void this.pollTeam();
     }

@@ -126,6 +126,7 @@ export function AgentsDialog({ tabId, onClose, onSaved }: AgentsDialogProps) {
     <div class="modal" onClick={onClose}>
       <div class="modal__box agents" role="dialog" aria-modal="true" aria-label={t('agents.title')} onClick={(e) => e.stopPropagation()}>
         <h2>{t('agents.title')}</h2>
+        <div class="modal__body">
         {failed && <p class="field__error">{t('agents.readFailed')}</p>}
         {!data && !failed && <p class="muted">{t('agents.reading')}</p>}
         {data && (
@@ -191,6 +192,7 @@ export function AgentsDialog({ tabId, onClose, onSaved }: AgentsDialogProps) {
             )}
           </>
         )}
+        </div>
         <div class="modal__actions">
           <button class="btn-secondary" onClick={onClose}>{t('common.close')}</button>
         </div>

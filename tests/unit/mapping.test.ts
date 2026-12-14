@@ -146,6 +146,18 @@ describe('hookState', () => {
       expect(st.done['%5']).toBe(3);
     }
   });
+  it('counts tools in flight per pane: each end event closes one, a turn end closes all', () => {
+    const st = emptyHookState();
+    const ev = (event: string, pane = '%1') => applyHookRecord(st, { t: 1, event, pane }, '%1', 'ceo');
+    ev('PreToolUse'); ev('PreToolUse'); ev('PreToolUse', '%5');
+    ev('PostToolUse');
+    expect(st.inTool).toEqual({ '%1': 1, '%5': 1 });
+    ev('PermissionDenied'); ev('PostToolUseFailure');
+    expect(st.inTool['%1']).toBeUndefined();
+    ev('PreToolUse'); ev('Stop');
+    expect(st.inTool['%1']).toBeUndefined();
+    expect(st.inTool['%5']).toBe(1);
+  });
   it('returns null for events that cannot be mapped', () => {
     expect(applyHookRecord(emptyHookState(), { t: 1, event: 'Stop', sid: 'zzz', agentType: 'qa' }, '%1', 'ceo')).toBeNull();
   });

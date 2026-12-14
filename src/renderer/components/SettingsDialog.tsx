@@ -88,6 +88,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
       <div class="modal__box settings" role="dialog" aria-modal="true" aria-label={t('settings.title')} onClick={(e) => e.stopPropagation()}>
         <form ref={boxRef} noValidate onSubmit={(e) => void save(e)}>
           <h2>{t('settings.title')}</h2>
+          <div class="modal__body">
           {loadError && <div class="field__error" role="alert">{loadError}</div>}
           {!form && !loadError && <p class="muted">{t('common.loading')}</p>}
           {form && d && (
@@ -180,6 +181,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
               </fieldset>
             </>
           )}
+          </div>
           <div class="modal__actions">
             <button type="button" class="btn-secondary" onClick={onClose}>{t('common.cancel')}</button>
             <button type="submit" class="btn-primary btn-primary--sm" disabled={!form || saving}>{t(saving ? 'common.saving' : 'common.save')}</button>

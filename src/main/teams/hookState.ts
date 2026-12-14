@@ -27,15 +27,20 @@ export interface HookState {
   done: Record<string, number>;
   hints: Record<string, PaneHint>;
   sidToPane: Record<string, string>;
+  /** 칸별 끝나지 않은 도구 수(PreToolUse - 끝 이벤트). 0보다 크면 그 칸의 Claude가 도구를 실행 중이다. */
+  inTool: Record<string, number>;
 }
 
 /** 빈 상태. */
 export function emptyHookState(): HookState {
-  return { waiting: {}, done: {}, hints: {}, sidToPane: {} };
+  return { waiting: {}, done: {}, hints: {}, sidToPane: {}, inTool: {} };
 }
 
 // 승인 대기를 끝내는 이벤트(도구가 실행됐거나 차례가 끝남)
 const CLEARING = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd', 'TeammateIdle']);
+// 도구 하나를 끝내는 이벤트 / 그 칸의 모든 도구를 끝내는 이벤트(차례 끝·새 차례·종료). toolUseId는 활동 hook일 때만 있어 개수로 센다
+const TOOL_END = new Set(['PostToolUse', 'PostToolUseFailure', 'PermissionDenied']);
+const TURN_END = new Set(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionEnd']);
 
 /**
  * hook 기록 1건을 상태에 반영한다.
@@ -66,6 +71,9 @@ export function applyHookRecord(st: HookState, rec: HookRecord, leadPaneId: stri
     delete st.waiting[pane];
   }
   if (rec.event === 'Stop' || rec.event === 'StopFailure') st.done[pane] = Math.max(st.done[pane] ?? 0, rec.t);
+  if (rec.event === 'PreToolUse') st.inTool[pane] = (st.inTool[pane] ?? 0) + 1;
+  else if (TURN_END.has(rec.event) || (TOOL_END.has(rec.event) && (st.inTool[pane] ?? 0) <= 1)) delete st.inTool[pane];
+  else if (TOOL_END.has(rec.event)) st.inTool[pane]--;
   return pane;
 }
 

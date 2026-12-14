@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { inputToCommands } from '../../src/main/controlMode/quote';
 import { TabSession, type SessionOptions } from '../../src/main/psmux/sessionManager';
+import { applyHookRecord, type HookState } from '../../src/main/teams/hookState';
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 /** 칩을 눌렀을 때 리드 칸에 입력돼야 하는 명령: 탭 폴더로 이동(실패하면 멈춤) + 리드 명령을 한 줄로. */
@@ -71,6 +72,27 @@ describe('다시 시작 칩(리드 프로그램 종료)', () => {
     pane.claude = true; // 폴링 사이에 같은 칸에서 Claude가 다시 뜸(아직 hook pwsh가 보임)
     expect(await s.restartLead(false, null)).toBe(false);
     expect(sent).toEqual([]);
+  });
+
+  it('리드 칸 도구 실행 중(PreToolUse 뒤 끝 이벤트 전)에는 세션 파일 조회가 실패해도 표시하지 않는다(1.1.2 오탐)', async () => {
+    const { raw, run } = fake();
+    const hook = (event: string) => applyHookRecord(raw.hook as HookState, { t: Date.now(), event, pane: '%0' }, '%0', 'ceo');
+    await run('claude');
+    hook('PreToolUse');
+    expect(await run('pwsh')).toBe(false); // 조회 false(pane.claude=false)라도 도구가 띄운 pwsh
+    raw.leadPids = [process.pid]; // 마지막으로 찾은 리드 pid가 살아 있음
+    expect(await run('pwsh')).toBe(false);
+    raw.leadPids = [0x7ffffff0]; // 마지막으로 찾은 리드 pid가 죽음 = 도구 도중 비정상 종료
+    expect(await run('pwsh')).toBe(true);
+  });
+
+  it('도구가 끝난 뒤(진행 중인 도구 없음) 조회가 false면 그대로 종료로 표시한다', async () => {
+    const { raw, run } = fake();
+    const hook = (event: string) => applyHookRecord(raw.hook as HookState, { t: Date.now(), event, pane: '%0' }, '%0', 'ceo');
+    await run('claude');
+    hook('PreToolUse');
+    hook('PostToolUse');
+    expect(await run('pwsh')).toBe(true);
   });
 
   it('생존 확인을 기다리는 사이 Restart를 눌러도 끝난 확인이 칩을 되살리지 않는다', async () => {

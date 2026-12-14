@@ -34,7 +34,8 @@ export function SessionsDialog({ onOpen, onClose }: SessionsDialogProps) {
   return (
     <div class="modal" onClick={onClose}>
       <div class="modal__box sessions" role="dialog" aria-modal="true" aria-label={t('sessions.title')} onClick={(e) => e.stopPropagation()}>
-        <h2>{t('sessions.title')}</h2>
+        <h2 id="sessions-title">{t('sessions.title')}</h2>
+        <div class="modal__body" role="region" aria-labelledby="sessions-title" tabIndex={0}>
         {error && <div class="field__error" role="alert">{error}</div>}
         {!list && !error && <p class="muted">{t('common.loading')}</p>}
         {list && !list.length && !error && <p class="muted">{t('sessions.empty')}</p>}
@@ -61,6 +62,7 @@ export function SessionsDialog({ onOpen, onClose }: SessionsDialogProps) {
             </ul>
           </>
         )}
+        </div>
         <div class="modal__actions">
           <button class="btn-secondary" onClick={load}>{t('common.refresh')}</button>
           <button class="btn-secondary" autoFocus onClick={onClose}>{t('common.close')}</button>
