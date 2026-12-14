@@ -137,3 +137,25 @@ export function pruneCrashDumps(dir: string, keep: number): void {
   }
   log('info', `crash dumps: ${files.length} on disk (newest ${new Date(files[0].t).toISOString()}), removed ${removed} beyond the newest ${keep}`);
 }
+
+/**
+ * 단일 실행 잠금을 다시 시도한다(동기). 첫 시도가 실패한 뒤에만 부른다.
+ *
+ * Args:
+ *   tryLock: 잠금 요청(attempt = 1부터 재시도 번호). 얻으면 true.
+ *   sleep: 동기 대기.
+ *   now: 현재 시각(ms).
+ *   stepMs: 시도 간격.
+ *   maxMs: 최대 대기. 다음 시도가 이 시간을 넘기면 멈춘다.
+ *
+ * Returns:
+ *   잠금을 얻기까지 걸린 ms, 끝내 못 얻으면 null.
+ */
+export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: number) => void, now: () => number, stepMs: number, maxMs: number): number | null {
+  const t0 = now();
+  for (let attempt = 1; now() - t0 + stepMs <= maxMs; attempt++) {
+    sleep(stepMs);
+    if (tryLock(attempt)) return now() - t0;
+  }
+  return null;
+}

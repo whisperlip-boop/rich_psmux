@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from '../../src/main/diag';
+import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -113,5 +113,36 @@ describe('pruneCrashDumps', () => {
     pruneCrashDumps(join(dir, 'nope'), 5);
     pruneCrashDumps(dir, 5);
     expect(logs).toEqual([]);
+  });
+});
+
+describe('retryLock', () => {
+  /** 가짜 시계: sleep과 느린 잠금 요청만 시간을 움직인다. */
+  const clock = () => {
+    let t = 1_000;
+    return { now: () => t, sleep: (ms: number) => void (t += ms), pass: (ms: number) => void (t += ms) };
+  };
+
+  it('returns the wait once the lock is obtained, with numbered retries', () => {
+    const c = clock();
+    const tries: number[] = [];
+    expect(retryLock((n) => (tries.push(n), n === 3), c.sleep, c.now, 500, 8000)).toBe(1500);
+    expect(tries).toEqual([1, 2, 3]);
+  });
+
+  it('gives up after the bounded wait when the lock never frees', () => {
+    const c = clock();
+    let tries = 0;
+    expect(retryLock(() => (tries++, false), c.sleep, c.now, 500, 8000)).toBeNull();
+    expect(tries).toBe(16);
+    expect(c.now() - 1_000).toBe(8000);
+  });
+
+  it('a slow lock request starts no retry past the bound', () => {
+    const c = clock();
+    let tries = 0;
+    expect(retryLock(() => (tries++, c.pass(3000), false), c.sleep, c.now, 500, 8000)).toBeNull();
+    // 시도 시작 시각(경과): 500, 4000, 7500. 다음은 11000 + 500 > 8000이라 멈춤
+    expect(tries).toBe(3);
   });
 });
