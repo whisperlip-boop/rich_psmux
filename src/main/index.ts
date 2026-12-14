@@ -1968,8 +1968,13 @@ function startLagProbe(): void {
   }, LAG_PROBE_MS).unref();
 }
 
-app.on('second-instance', () => win?.focus());
+app.on('second-instance', () => {
+  log('info', 'second-instance: another launch was refused by the single-instance lock; focusing the window');
+  win?.focus();
+});
 if (!app.requestSingleInstanceLock()) {
+  // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
+  log('info', 'startup: single-instance lock is held by a running instance; this launch quits');
   app.quit();
 } else {
   void app.whenReady().then(() => {
