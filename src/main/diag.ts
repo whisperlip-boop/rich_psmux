@@ -24,6 +24,19 @@ export function lagReportDue(lag: number, now: number, lastAt: number): boolean 
   return lag > LAG_REPORT_MS && now - lastAt >= LAG_REPORT_GAP_MS;
 }
 
+/**
+ * 다른 실행의 명령줄 요약(누가 띄웠는지 진단용): 최대 8개, 각 120자, 사용자 폴더는 %USERPROFILE%로 가린다. 줄바꿈 등은 JSON으로 이스케이프.
+ *
+ * Args:
+ *   items: argv 또는 작업 폴더.
+ *   home: 사용자 폴더(os.homedir()).
+ */
+export function argvSummary(items: readonly string[], home: string): string {
+  const hide = (v: string): string => (home && v.toLowerCase().startsWith(home.toLowerCase()) ? '%USERPROFILE%' + v.slice(home.length) : v);
+  const shown = items.slice(0, 8).map((v) => hide(String(v)).slice(0, 120));
+  return JSON.stringify(shown) + (items.length > 8 ? ` +${items.length - 8} more` : '');
+}
+
 const mb = (bytes: number): number => Math.round(bytes / 1048576);
 
 /** process.memoryUsage() 요약(MB). */

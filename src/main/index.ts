@@ -1,7 +1,7 @@
 // Electron main: 창 생성, IPC, 탭 세션 관리. 렌더러는 sandbox + contextIsolation, Node 접근은 preload API로만.
 
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { uptime } from 'node:os';
+import { homedir, uptime } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from './diag';
+import { argvSummary, clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -1982,13 +1982,13 @@ function startLagProbe(): void {
   }, LAG_PROBE_MS).unref();
 }
 
-app.on('second-instance', () => {
-  log('info', 'second-instance: another launch was refused by the single-instance lock; focusing the window');
+app.on('second-instance', (_e, argv, cwd) => {
+  log('info', `second-instance: another launch was refused by the single-instance lock; focusing the window (argv ${argvSummary(argv, homedir())}, cwd ${argvSummary([cwd], homedir())})`);
   win?.focus();
 });
 if (!app.requestSingleInstanceLock()) {
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
-  log('info', 'startup: single-instance lock is held by a running instance; this launch quits');
+  log('info', `startup: single-instance lock is held by a running instance; this launch quits (argv ${argvSummary(process.argv, homedir())}, ppid ${process.ppid})`);
   app.quit();
 } else {
   // 네이티브 크래시 덤프는 <앱 데이터>/Crashpad에만 남긴다(업로드·전송 없음: submitURL 없음, uploadToServer false).

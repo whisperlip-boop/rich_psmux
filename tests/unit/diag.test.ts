@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from '../../src/main/diag';
+import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -19,6 +19,16 @@ describe('lagReportDue', () => {
     const t = 100_000;
     expect(lagReportDue(30_000, t + LAG_REPORT_GAP_MS - 1, t)).toBe(false);
     expect(lagReportDue(30_000, t + LAG_REPORT_GAP_MS, t)).toBe(true);
+  });
+});
+
+describe('argvSummary', () => {
+  it('hides the user folder, truncates items to 120 chars and keeps at most 8', () => {
+    const home = 'C:\\Users\\someone';
+    expect(argvSummary(['c:\\users\\someone\\AppData\\Local\\Programs\\x.exe', '--flag'], home)).toBe(JSON.stringify(['%USERPROFILE%\\AppData\\Local\\Programs\\x.exe', '--flag']));
+    expect(argvSummary(['a'.repeat(200)], home)).toBe(JSON.stringify(['a'.repeat(120)]));
+    expect(argvSummary(Array.from({ length: 10 }, (_, i) => `a${i}`), home)).toBe(`${JSON.stringify(['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'])} +2 more`);
+    expect(argvSummary(['line\nbreak'], '')).toBe('["line\\nbreak"]');
   });
 });
 
