@@ -26,6 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
+import { lagReportDue, memSummary, metricsSummary } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -1946,16 +1947,25 @@ async function runAuto(): Promise<void> {
 
 /**
  * 기동 직후 LAG_PROBE_MS 동안 main 이벤트 루프 멈춤을 잰다. 타이머가 LAG_WARN_MS 넘게 늦으면 경고 1줄, 끝나면 요약 1줄.
+ * 그 뒤에도 같은 타이머로 계속 재고, LAG_REPORT_MS 넘는 멈춤은 메모리·프로세스 요약과 함께 경고(LAG_REPORT_GAP_MS에 최대 1줄).
  * 창 "응답 없음"이 main 스레드 멈춤(동기 작업·프로세스 생성)인지 단순 대기인지 로그로 구분하려는 진단.
  */
 function startLagProbe(): void {
   let last = Date.now();
   let max = 0;
   let stalls = 0;
-  const timer = setInterval(() => {
+  let startup = true;
+  let reportedAt = 0;
+  setInterval(() => {
     const now = Date.now();
     const lag = now - last - LAG_TICK_MS;
     last = now;
+    if (!startup) {
+      if (!lagReportDue(lag, now, reportedAt)) return;
+      reportedAt = now;
+      log('warn', `main event loop blocked ~${lag} ms (${memSummary(process.memoryUsage())}; ${metricsSummary(app.getAppMetrics())})`);
+      return;
+    }
     max = Math.max(max, lag);
     if (lag > LAG_WARN_MS) {
       stalls++;
@@ -1963,7 +1973,7 @@ function startLagProbe(): void {
     }
   }, LAG_TICK_MS).unref();
   setTimeout(() => {
-    clearInterval(timer);
+    startup = false;
     log('info', `startup: main loop probe done (max lag ${max} ms, ${stalls} stall(s) > ${LAG_WARN_MS} ms in ${LAG_PROBE_MS / 1000} s)`);
   }, LAG_PROBE_MS).unref();
 }
