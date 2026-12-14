@@ -22,6 +22,9 @@ export interface CommandResult {
  */
 export type ResolveOutcome = 'matched' | 'skipped' | 'realigned' | 'nonce-mismatch' | 'drift' | 'empty';
 
+/** 멈춤 타이머가 예정보다 이만큼(ms) 넘게 늦게 돌면 main 루프가 막혔던 것(침묵은 psmux가 아닌 우리 쪽)으로 보고 끊지 않고 한 번 다시 잰다. */
+export const STALL_LATE_MS = 2000;
+
 /** 성공 시 출력 줄이 없는 명령. 이 자리에 줄이 있는 성공 응답이 오면 다음 명령의 응답으로 본다. */
 const SILENT_CMD_RE = /^send-keys\b/;
 
@@ -144,6 +147,8 @@ export class ControlClient extends EventEmitter {
   private readonly queue = new CommandQueue();
   private closedReason: string | null = null;
   private stallTimer: NodeJS.Timeout | null = null;
+  /** 이번 침묵(마지막 응답 이후)에 늦은 타이머로 이미 한 번 다시 쟀는지. */
+  private stallRearmed = false;
   private seq = 0;
   private nonce = 0;
 
@@ -225,15 +230,26 @@ export class ControlClient extends EventEmitter {
   private resetStall(): void {
     if (this.stallTimer) clearTimeout(this.stallTimer);
     this.stallTimer = null;
+    this.stallRearmed = false;
     if (this.queue.length > 0) this.armStall();
   }
 
   private armStall(): void {
     if (this.stallTimer) return;
+    const ms = this.opts.stallMs ?? 15000;
+    const due = Date.now() + ms;
     this.stallTimer = setTimeout(() => {
       this.stallTimer = null;
-      if (this.queue.length > 0) this.close(`stalled: no response for ${this.opts.stallMs ?? 15000}ms (head: ${this.queue.head?.slice(0, 60)})`);
-    }, this.opts.stallMs ?? 15000);
+      if (this.queue.length === 0) return;
+      const late = Date.now() - due;
+      if (late > STALL_LATE_MS && !this.stallRearmed) {
+        this.stallRearmed = true;
+        this.opts.log('warn', `[cc ${this.opts.session}] stall timer fired ${late} ms late (main loop was blocked); waiting another ${ms}ms before disconnecting`);
+        this.armStall();
+        return;
+      }
+      this.close(`stalled: no response for ${ms}ms (head: ${this.queue.head?.slice(0, 60)})`);
+    }, ms);
   }
 
   /**
