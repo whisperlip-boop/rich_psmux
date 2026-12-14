@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'nod
 import { uptime } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import type {
   AccountDto, AgentsDto, AppearanceDto, ContentSearchResultDto, DetachedSessionDto, EditableSettings, HistoryDto, HistoryStopDto, LogoutResultDto, OpenLogsResultDto, OpenResult, PsmuxSessionDto, RunningDto, SaveSettingsResult, SettingsView,
@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart } from './diag';
+import { clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -84,6 +84,8 @@ const LAG_TICK_MS = 100;
 const LAG_WARN_MS = 500;
 /** 실행 중 표지(ready 때 쓰고 will-quit에서 지움). 다음 기동 때 남아 있으면 비정상 종료로 기록. */
 const RUN_MARKER = join(dataDir, 'run-marker.json');
+/** 기동 때 남겨 둘 최신 크래시 덤프 수. */
+const CRASH_DUMPS_KEEP = 5;
 const settings = new SettingsStore(join(dataDir, 'settings.json'));
 const uiStore = new UiStateStore(join(dataDir, 'ui-state.json'));
 const indexer = new HistoryIndexer(join(dataDir, 'cache', 'history-index.json'));
@@ -1874,7 +1876,7 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', (_e, d) => {
-    log('error', `renderer gone: ${d.reason}`);
+    log('error', `renderer gone: ${d.reason} (exitCode ${d.exitCode})`);
     stopActivity();
   });
   // 렌더러가 멈췄는지(창 "응답 없음"이 main인지 렌더러인지 구분용)
@@ -1989,6 +1991,19 @@ if (!app.requestSingleInstanceLock()) {
   log('info', 'startup: single-instance lock is held by a running instance; this launch quits');
   app.quit();
 } else {
+  // 네이티브 크래시 덤프는 <앱 데이터>/Crashpad에만 남긴다(업로드·전송 없음: submitURL 없음, uploadToServer false).
+  // ready 전에 시작해야 한다. 잠금을 얻은 뒤에 해서, 곧 끝날 두 번째 실행이 실행 중인 앱의 덤프를 지우지 않게 한다
+  try {
+    const crashDir = join(dataDir, 'Crashpad');
+    pruneCrashDumps(join(crashDir, 'reports'), CRASH_DUMPS_KEEP);
+    app.setPath('crashDumps', crashDir);
+    crashReporter.start({ uploadToServer: false });
+  } catch (e) {
+    log('warn', `crash reporter start failed: ${errMsg(e)}`);
+  }
+  app.on('child-process-gone', (_e, d) => {
+    log(d.reason === 'clean-exit' ? 'info' : 'warn', `child process gone: type=${d.type} reason=${d.reason} exitCode=${d.exitCode} name=${d.name ?? '-'}`);
+  });
   void app.whenReady().then(() => {
     readyAt = Date.now();
     log('info', `startup: app ready at process uptime ${Math.round(process.uptime() * 1000)} ms`);

@@ -1,11 +1,11 @@
-// 멈춤·종료 진단 도우미: 멈춤 경고 간격 제한, 메모리·프로세스 요약, 비정상 종료 표지.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// 멈춤·종료 진단 도우미: 멈춤 경고 간격 제한, 메모리·프로세스 요약, 비정상 종료 표지, 크래시 덤프 정리.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart } from '../../src/main/diag';
+import { clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -76,5 +76,32 @@ describe('run marker', () => {
     expect(logs.map((l) => l.split(':')[0])).toEqual(['warn run marker read failed', 'warn run marker write failed', 'warn run marker delete failed']);
     clearRunMarker(join(dir, 'missing.json'));
     expect(logs).toHaveLength(3);
+  });
+});
+
+describe('pruneCrashDumps', () => {
+  let dir = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'dumps-'));
+    logs.length = 0;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('keeps the newest dumps by mtime and leaves other files alone', () => {
+    for (let i = 1; i <= 7; i++) {
+      const f = join(dir, `d${i}.dmp`);
+      writeFileSync(f, 'x');
+      utimesSync(f, 1_700_000_000 + i, 1_700_000_000 + i);
+    }
+    writeFileSync(join(dir, 'metadata'), 'm');
+    pruneCrashDumps(dir, 5);
+    expect(readdirSync(dir).sort()).toEqual(['d3.dmp', 'd4.dmp', 'd5.dmp', 'd6.dmp', 'd7.dmp', 'metadata']);
+    expect(logs).toEqual([`info crash dumps: 7 on disk (newest ${new Date(1_700_000_007_000).toISOString()}), removed 2 beyond the newest 5`]);
+  });
+
+  it('a missing folder or no dumps logs nothing', () => {
+    pruneCrashDumps(join(dir, 'nope'), 5);
+    pruneCrashDumps(dir, 5);
+    expect(logs).toEqual([]);
   });
 });

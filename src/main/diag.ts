@@ -1,6 +1,7 @@
 // 앱이 멈추거나 사라졌을 때 원인을 app.log에서 찾기 위한 진단 도우미(Electron 의존 없음, 단위 테스트 대상).
 
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { ProcessMetric } from 'electron';
 
@@ -86,4 +87,40 @@ export function clearRunMarker(file: string): void {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `run marker delete failed: ${errMsg(e)}`);
   }
+}
+
+/**
+ * 크래시 덤프(*.dmp)를 최신 keep개만 남긴다. 업로드하지 않는 덤프를 Crashpad가 스스로 지우는지 확인하지 못해 직접 정리한다.
+ * Crashpad 처리기가 시작되기 전에 부른다. 덤프가 있으면 개수·최신 시각을 1줄 남기고, 실패는 기록만 한다.
+ *
+ * Args:
+ *   dir: 덤프 폴더(<crashDumps>/reports).
+ *   keep: 남길 개수.
+ */
+export function pruneCrashDumps(dir: string, keep: number): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.dmp'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `crash dump list failed: ${errMsg(e)}`);
+    return;
+  }
+  const files: { p: string; t: number }[] = [];
+  for (const n of names) {
+    try {
+      files.push({ p: join(dir, n), t: statSync(join(dir, n)).mtimeMs });
+    } catch { /* 그사이 사라짐 */ }
+  }
+  if (files.length === 0) return;
+  files.sort((a, b) => b.t - a.t);
+  let removed = 0;
+  for (const f of files.slice(keep)) {
+    try {
+      unlinkSync(f.p);
+      removed++;
+    } catch (e) {
+      log('warn', `crash dump delete failed: ${errMsg(e)}`);
+    }
+  }
+  log('info', `crash dumps: ${files.length} on disk (newest ${new Date(files[0].t).toISOString()}), removed ${removed} beyond the newest ${keep}`);
 }
