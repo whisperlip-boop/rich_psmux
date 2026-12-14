@@ -1,7 +1,14 @@
-// 멈춤·종료 진단 도우미: 멈춤 경고 간격 제한, 메모리·프로세스 요약.
-import { describe, expect, it } from 'vitest';
+// 멈춤·종료 진단 도우미: 멈춤 경고 간격 제한, 메모리·프로세스 요약, 비정상 종료 표지.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary } from '../../src/main/diag';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart } from '../../src/main/diag';
+
+const logs: string[] = [];
+vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
 
 describe('lagReportDue', () => {
   it('reports only lags above the threshold', () => {
@@ -24,5 +31,50 @@ describe('memSummary / metricsSummary', () => {
     expect(metricsSummary([p('Browser', 12.34, 204800), p('Tab', 1, 102400), p('Utility', 0.5, 10240), p('Utility', 0.25, 10240)]))
       .toBe('Browser x1 cpu 12.3% ws 200 MB, Tab x1 cpu 1.0% ws 100 MB, Utility x2 cpu 0.8% ws 20 MB');
     expect(metricsSummary([])).toBe('none');
+  });
+});
+
+describe('run marker', () => {
+  let dir = '';
+  let file = '';
+  const t0 = new Date('2026-12-14T09:00:00.000Z');
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'diag-'));
+    file = join(dir, 'run-marker.json');
+    logs.length = 0;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('first start and a start after a clean quit log nothing and write the marker', () => {
+    noteRunStart(file, 11, '1.1.3', t0);
+    expect(logs).toEqual([]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ pid: 11, version: '1.1.3', startedAt: t0.toISOString() });
+    clearRunMarker(file);
+    expect(existsSync(file)).toBe(false);
+    noteRunStart(file, 12, '1.1.3', t0);
+    expect(logs).toEqual([]);
+  });
+
+  it('a leftover marker logs one warn line and is overwritten', () => {
+    noteRunStart(file, 11, '1.1.2', t0);
+    noteRunStart(file, 22, '1.1.3', new Date('2026-12-14T10:00:00.000Z'));
+    expect(logs).toEqual(['warn previous run (pid 11, version "1.1.2", started at "2026-12-14T09:00:00.000Z") ended without a clean quit']);
+    expect(JSON.parse(readFileSync(file, 'utf8')).pid).toBe(22);
+  });
+
+  it('a corrupt marker still warns, and fs failures never throw', () => {
+    writeFileSync(file, '{"pid":1,"ver');
+    noteRunStart(file, 33, '1.1.3', t0);
+    expect(logs).toEqual(['warn previous run ended without a clean quit (run marker unreadable)']);
+    expect(JSON.parse(readFileSync(file, 'utf8')).pid).toBe(33);
+    // 표지 경로가 폴더면 읽기·쓰기·지우기 모두 실패 → 기록만
+    logs.length = 0;
+    const bad = join(dir, 'as-dir');
+    mkdirSync(bad);
+    expect(() => noteRunStart(bad, 44, '1.1.3', t0)).not.toThrow();
+    expect(() => clearRunMarker(bad)).not.toThrow();
+    expect(logs.map((l) => l.split(':')[0])).toEqual(['warn run marker read failed', 'warn run marker write failed', 'warn run marker delete failed']);
+    clearRunMarker(join(dir, 'missing.json'));
+    expect(logs).toHaveLength(3);
   });
 });

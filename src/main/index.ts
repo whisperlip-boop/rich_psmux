@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { lagReportDue, memSummary, metricsSummary } from './diag';
+import { clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -82,6 +82,8 @@ const sinceReady = (): number => Date.now() - readyAt;
 const LAG_PROBE_MS = 60_000;
 const LAG_TICK_MS = 100;
 const LAG_WARN_MS = 500;
+/** 실행 중 표지(ready 때 쓰고 will-quit에서 지움). 다음 기동 때 남아 있으면 비정상 종료로 기록. */
+const RUN_MARKER = join(dataDir, 'run-marker.json');
 const settings = new SettingsStore(join(dataDir, 'settings.json'));
 const uiStore = new UiStateStore(join(dataDir, 'ui-state.json'));
 const indexer = new HistoryIndexer(join(dataDir, 'cache', 'history-index.json'));
@@ -1990,6 +1992,10 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     readyAt = Date.now();
     log('info', `startup: app ready at process uptime ${Math.round(process.uptime() * 1000)} ms`);
+    noteRunStart(RUN_MARKER, process.pid, app.getVersion(), new Date(Date.now() - process.uptime() * 1000));
+    // 정상 종료 경로. 잠금을 못 얻은 실행이 실행 중인 앱의 표지를 지우지 않게 ready 뒤에만 건다.
+    // OS 종료·로그오프나 외부 강제 종료는 여기 오지 않아 다음 실행에서 경고가 남는다
+    app.on('will-quit', () => clearRunMarker(RUN_MARKER));
     startLagProbe();
     // 시스템 로케일은 ready 뒤에만 정확하다. IPC·창보다 먼저 정해 첫 메시지부터 이 언어로 만든다
     setLang(effectiveLang());
