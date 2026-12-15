@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
+import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -144,5 +144,60 @@ describe('retryLock', () => {
     expect(retryLock(() => (tries++, c.pass(3000), false), c.sleep, c.now, 500, 8000)).toBeNull();
     // 시도 시작 시각(경과): 500, 4000, 7500. 다음은 11000 + 500 > 8000이라 멈춤
     expect(tries).toBe(3);
+  });
+
+  it('stops before the next request once stop() is true (running instance answered)', () => {
+    const c = clock();
+    let tries = 0;
+    let checks = 0;
+    expect(retryLock(() => (tries++, false), c.sleep, c.now, 500, 8000, () => ++checks === 2)).toBeNull();
+    expect(tries).toBe(1);
+    expect(c.now() - 1_000).toBe(1000);
+  });
+});
+
+describe('single-instance ack', () => {
+  let dir = '';
+  let file = '';
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ack-'));
+    file = join(dir, 'lock-ack');
+    logs.length = 0;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('matches only the pid the running instance wrote; the writer overwrites', () => {
+    const write = lockAckWriter(file);
+    const seen = lockAckReader(file, 4242);
+    expect(seen()).toBe(false); // 아직 없음(ENOENT)은 기록하지 않는다
+    write(1111); // 이전 실행의 확인
+    expect(seen()).toBe(false);
+    write(4242);
+    expect(readFileSync(file, 'utf8')).toBe('4242');
+    expect(seen()).toBe(true);
+    expect(logs).toEqual([]);
+  });
+
+  it('ignores a pid that is not a positive integer (older launches send none)', () => {
+    const write = lockAckWriter(file);
+    for (const v of [undefined, null, '4242', 0, -1, 1.5, NaN]) write(v);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('an unreadable ack is false and logged once', () => {
+    mkdirSync(file); // 폴더라 읽을 수 없다
+    const seen = lockAckReader(file, 4242);
+    expect(seen()).toBe(false);
+    expect(seen()).toBe(false);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^warn single-instance ack read failed: /);
+  });
+
+  it('a failed write is logged once and never throws', () => {
+    const write = lockAckWriter(join(dir, 'missing', 'lock-ack'));
+    write(4242);
+    write(4242);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^warn single-instance ack write failed: /);
   });
 });

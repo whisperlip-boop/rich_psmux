@@ -147,15 +147,61 @@ export function pruneCrashDumps(dir: string, keep: number): void {
  *   now: 현재 시각(ms).
  *   stepMs: 시도 간격.
  *   maxMs: 최대 대기. 다음 시도가 이 시간을 넘기면 멈춘다.
+ *   stop: 대기마다 시도 전에 확인. true면 더 기다리지 않는다(실행 중인 앱이 이 실행을 받았다고 알림).
  *
  * Returns:
- *   잠금을 얻기까지 걸린 ms, 끝내 못 얻으면 null.
+ *   잠금을 얻기까지 걸린 ms, 끝내 못 얻었거나 stop이면 null.
  */
-export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: number) => void, now: () => number, stepMs: number, maxMs: number): number | null {
+export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: number) => void, now: () => number, stepMs: number, maxMs: number, stop: () => boolean = () => false): number | null {
   const t0 = now();
   for (let attempt = 1; now() - t0 + stepMs <= maxMs; attempt++) {
     sleep(stepMs);
+    if (stop()) return null;
     if (tryLock(attempt)) return now() - t0;
   }
   return null;
+}
+
+/**
+ * 실행 중인 앱 쪽: 잠금에 거절된 실행에게 "받았다"를 알리는 확인 파일 쓰기. 내용은 그 실행의 pid(덮어써서 이전 pid는 남지 않음).
+ * 쓰기 실패는 처음 한 번만 기록하고, 그 실행은 예전처럼 재시도 끝까지 기다린다.
+ *
+ * Args:
+ *   file: 확인 파일(<앱 데이터>/lock-ack).
+ */
+export function lockAckWriter(file: string): (pid: unknown) => void {
+  let warned = false;
+  return (pid) => {
+    // 다른 프로세스가 보낸 값: 양의 정수만 쓴다(1.1.2 이하는 pid를 보내지 않는다)
+    if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return;
+    try {
+      writeFileSync(file, String(pid));
+    } catch (e) {
+      if (!warned) log('warn', `single-instance ack write failed: ${errMsg(e)}`);
+      warned = true;
+    }
+  };
+}
+
+/**
+ * 거절된 실행 쪽: 확인 파일이 이 실행의 pid를 담고 있는지. 다른 pid(이전 실행의 확인)는 맞지 않는다.
+ * 파일 없음은 정상(아직 확인 전). 그 밖의 읽기 실패는 처음 한 번만 기록하고 false.
+ *
+ * Args:
+ *   file: 확인 파일(<앱 데이터>/lock-ack).
+ *   pid: 이 실행의 pid.
+ */
+export function lockAckReader(file: string, pid: number): () => boolean {
+  let warned = false;
+  return () => {
+    try {
+      return readFileSync(file, 'utf8').trim() === String(pid);
+    } catch (e) {
+      if (!warned && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        warned = true;
+        log('warn', `single-instance ack read failed: ${errMsg(e)}`);
+      }
+      return false;
+    }
+  };
 }

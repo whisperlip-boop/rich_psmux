@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearRunMarker, lagReportDue, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from './diag';
+import { argvSummary, clearRunMarker, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -78,6 +78,8 @@ if (devUserDataWarn) log('warn', devUserDataWarn);
 /** 단일 실행 잠금을 못 얻었을 때 다시 시도하는 간격(ms)과 최대 대기(ms). */
 const LOCK_RETRY_MS = 500;
 const LOCK_WAIT_MS = 8000;
+/** 실행 중인 앱이 거절한 실행의 pid를 써서 "받았다"를 알리는 파일(그 실행은 기다리지 않고 바로 끝난다). */
+const LOCK_ACK = join(dataDir, 'lock-ack');
 // 설정·화면 상태·애드온을 읽기 전에 잠금부터 잡는다(기다린 끝에 얻으면 이전 실행이 끝난 뒤의 상태를 읽는다)
 const gotLock = acquireSingleInstanceLock();
 /** app ready 시각(기동 시간 진단 로그의 기준). */
@@ -1991,17 +1993,21 @@ function startLagProbe(): void {
  * 단일 실행 잠금. 못 얻으면 이전 실행이 끝나 가는 중일 수 있어(창이 사라진 뒤에도 프로세스가 몇 초 남음) LOCK_WAIT_MS까지 다시 시도한다.
  * ready 전에 동기로 기다린다(창이 없어 화면 영향 없음, 기다리는 사이 ready 처리가 먼저 돌지 않음).
  * 이전 실행이 정상이면 시도마다 second-instance를 받으므로 재시도에는 lockRetry 표시를 붙인다.
+ * 정상인 실행은 LOCK_ACK에 이 실행의 pid를 써서 답하고, 그 답을 보면 기다리지 않고 바로 끝낸다.
  */
 function acquireSingleInstanceLock(): boolean {
-  if (app.requestSingleInstanceLock()) return true;
+  const pid = process.pid;
+  if (app.requestSingleInstanceLock({ pid })) return true;
   const t0 = Date.now();
   const who = `argv ${argvSummary(process.argv, homedir())}, ppid ${process.ppid}`;
   let waited: number | null = null;
+  let acked = false;
+  const ackSeen = lockAckReader(LOCK_ACK, pid);
   // 실패한 요청 뒤에도 잠금을 가진 것으로 보이면 Electron 동작이 예상과 다른 것: 다시 시도하지 않고 예전처럼 끝낸다(두 실행 방지)
   if (!app.hasSingleInstanceLock()) {
     try {
       const cell = new Int32Array(new SharedArrayBuffer(4));
-      waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS);
+      waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n, pid }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS, () => (acked = ackSeen()));
     } catch (e) {
       log('warn', `startup: single-instance lock retry failed: ${errMsg(e)}`);
     }
@@ -2011,13 +2017,17 @@ function acquireSingleInstanceLock(): boolean {
     return true;
   }
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
-  log('info', `startup: single-instance lock is held by a running instance; gave up after ${Date.now() - t0} ms, this launch quits (${who})`);
+  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
   return false;
 }
 
+const ackLaunch = lockAckWriter(LOCK_ACK);
 app.on('second-instance', (_e, argv, cwd, data) => {
+  const d = data as { lockRetry?: unknown; pid?: unknown } | null;
+  // 창이 떠 있고 종료 중이 아닐 때만 답한다. 끝나 가는 중이면 답하지 않아 거절된 실행이 잠금을 다시 시도한다
+  if (win && !quitting) ackLaunch(d?.pid);
   // 잠금 재시도가 보낸 반복 알림: 첫 알림에서 이미 기록하고 창을 앞으로 가져왔다
-  if ((data as { lockRetry?: unknown } | null)?.lockRetry) return;
+  if (d?.lockRetry) return;
   log('info', `second-instance: another launch was refused by the single-instance lock; focusing the window (argv ${argvSummary(argv, homedir())}, cwd ${argvSummary([cwd], homedir())})`);
   win?.focus();
 });
