@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'nod
 import { homedir, uptime } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import type {
   AccountDto, AgentsDto, AppearanceDto, ContentSearchResultDto, DetachedSessionDto, EditableSettings, HistoryDto, HistoryStopDto, LogoutResultDto, OpenLogsResultDto, OpenResult, PsmuxSessionDto, RunningDto, SaveSettingsResult, SettingsView,
@@ -88,6 +88,8 @@ const sinceReady = (): number => Date.now() - readyAt;
 /** 기동 직후 main 이벤트 루프 멈춤 감시 기간·간격·경고 기준(ms). */
 const LAG_PROBE_MS = 60_000;
 const LAG_TICK_MS = 100;
+/** 기동 감시가 끝난 뒤의 감시 간격(ms). */
+const LAG_IDLE_TICK_MS = 1000;
 const LAG_WARN_MS = 500;
 /** 실행 중 표지(ready 때 쓰고 will-quit에서 지움). 다음 기동 때 남아 있으면 비정상 종료로 기록. */
 const RUN_MARKER = join(dataDir, 'run-marker.json');
@@ -1920,6 +1922,8 @@ function createWindow(): void {
     win = null;
     stopActivity();
   });
+  // Windows 종료·로그오프는 will-quit을 건너뛴다: 비정상 종료로 기록되지 않게 여기서도 표지를 지운다
+  win.on('session-end', () => clearRunMarker(RUN_MARKER));
   if (AUTO.folder) win.webContents.once('did-finish-load', () => void runAuto());
 }
 
@@ -1958,7 +1962,8 @@ async function runAuto(): Promise<void> {
 
 /**
  * 기동 직후 LAG_PROBE_MS 동안 main 이벤트 루프 멈춤을 잰다. 타이머가 LAG_WARN_MS 넘게 늦으면 경고 1줄, 끝나면 요약 1줄.
- * 그 뒤에도 같은 타이머로 계속 재고, LAG_REPORT_MS 넘는 멈춤은 메모리·프로세스 요약과 함께 경고(LAG_REPORT_GAP_MS에 최대 1줄).
+ * 그 뒤에는 LAG_IDLE_TICK_MS 간격으로 계속 재고, LAG_REPORT_MS 넘는 멈춤은 메모리·프로세스 요약과 함께 경고(LAG_REPORT_GAP_MS에 최대 1줄).
+ * 시스템 절전 중의 시간은 멈춤으로 세지 않는다.
  * 창 "응답 없음"이 main 스레드 멈춤(동기 작업·프로세스 생성)인지 단순 대기인지 로그로 구분하려는 진단.
  */
 function startLagProbe(): void {
@@ -1967,10 +1972,18 @@ function startLagProbe(): void {
   let stalls = 0;
   let startup = true;
   let reportedAt = 0;
-  setInterval(() => {
+  let tick = LAG_TICK_MS;
+  let asleep = false;
+  powerMonitor.on('suspend', () => (asleep = true));
+  powerMonitor.on('resume', () => {
+    asleep = false;
+    last = Date.now();
+  });
+  const probe = (): void => {
     const now = Date.now();
-    const lag = now - last - LAG_TICK_MS;
+    const lag = now - last - tick;
     last = now;
+    if (asleep) return;
     if (!startup) {
       if (!lagReportDue(lag, now, reportedAt)) return;
       reportedAt = now;
@@ -1982,10 +1995,15 @@ function startLagProbe(): void {
       stalls++;
       log('warn', `startup: main event loop blocked ~${lag} ms (+${sinceReady()} ms since app ready)`);
     }
-  }, LAG_TICK_MS).unref();
+  };
+  const fast = setInterval(probe, tick).unref();
   setTimeout(() => {
     startup = false;
     log('info', `startup: main loop probe done (max lag ${max} ms, ${stalls} stall(s) > ${LAG_WARN_MS} ms in ${LAG_PROBE_MS / 1000} s)`);
+    clearInterval(fast);
+    tick = LAG_IDLE_TICK_MS;
+    last = Date.now();
+    setInterval(probe, tick).unref();
   }, LAG_PROBE_MS).unref();
 }
 
@@ -2052,7 +2070,7 @@ if (!gotLock) {
     log('info', `startup: app ready at process uptime ${Math.round(process.uptime() * 1000)} ms`);
     noteRunStart(RUN_MARKER, process.pid, app.getVersion(), new Date(Date.now() - process.uptime() * 1000));
     // 정상 종료 경로. 잠금을 못 얻은 실행이 실행 중인 앱의 표지를 지우지 않게 ready 뒤에만 건다.
-    // OS 종료·로그오프나 외부 강제 종료는 여기 오지 않아 다음 실행에서 경고가 남는다
+    // 외부 강제 종료는 여기 오지 않아 다음 실행에서 경고가 남는다(OS 종료·로그오프는 창의 session-end에서 지움)
     app.on('will-quit', () => clearRunMarker(RUN_MARKER));
     startLagProbe();
     // 시스템 로케일은 ready 뒤에만 정확하다. IPC·창보다 먼저 정해 첫 메시지부터 이 언어로 만든다

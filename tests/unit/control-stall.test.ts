@@ -23,7 +23,7 @@ describe('ControlClient stall timer', () => {
   let gone: string[] = [];
   let c: ControlClient;
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     logs.length = 0;
     gone = [];
     proc = new FakeProc();
@@ -35,54 +35,69 @@ describe('ControlClient stall timer', () => {
 
   /** 타이머가 돌기 전에 시계만 앞당겨 main 루프가 막혔다가 풀린 상황을 흉내 낸다. */
   const blockFor = (ms: number): void => void vi.setSystemTime(Date.now() + ms);
+  /** 시계를 ms 앞당기고, 그때 돈 타이머가 setImmediate(진짜, poll 뒤)로 미룬 판단까지 돌린다. */
+  const advance = async (ms: number): Promise<void> => {
+    vi.advanceTimersByTime(ms);
+    await new Promise<void>((r) => setImmediate(r));
+  };
   const reply = (num: number): void => void proc.stdout.emit('data', Buffer.from(`%begin 1 ${num} 1\n%end 1 ${num} 1\n`));
 
-  it('an on-time timer with no response disconnects exactly as before', () => {
+  it('an on-time timer with no response disconnects exactly as before', async () => {
     void c.command('list-panes', 60000);
-    vi.advanceTimersByTime(STALL - 1);
+    await advance(STALL - 1);
     expect(gone).toEqual([]);
-    vi.advanceTimersByTime(1);
+    await advance(1);
     expect(gone).toEqual([`stalled: no response for ${STALL}ms (head: list-panes)`]);
   });
 
-  it('a timer that fired late re-arms once instead of disconnecting', () => {
+  it('a timer that fired late re-arms once instead of disconnecting', async () => {
     void c.command('list-panes', 60000);
     blockFor(STALL_LATE_MS + 500);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toEqual([]);
     expect(logs.some((l) => l.includes('stall timer fired') && l.includes('late'))).toBe(true);
     // 다시 잰 뒤에도 응답이 없으면 끊는다
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toHaveLength(1);
     expect(gone[0]).toMatch(/^stalled: no response/);
   });
 
-  it('re-arms only once per silence, even if the second timer is late too', () => {
+  it('re-arms only once per silence, even if the second timer is late too', async () => {
     void c.command('list-panes', 60000);
     blockFor(STALL_LATE_MS + 500);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     blockFor(STALL_LATE_MS + 500);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toHaveLength(1);
   });
 
-  it('a response ends the silence, so a later late timer may re-arm again', () => {
+  it('a response ends the silence, so a later late timer may re-arm again', async () => {
     void c.command('list-panes', 60000);
     void c.command('list-windows', 60000);
     blockFor(STALL_LATE_MS + 500);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     reply(0); // list-panes 응답 → list-windows가 남아 새 침묵 시작
     blockFor(STALL_LATE_MS + 500);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toEqual([]);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toHaveLength(1);
   });
 
-  it('a lateness at or under the threshold still disconnects', () => {
+  it('output already queued when the timer fires is read before the disconnect decision', async () => {
+    void c.command('list-panes', 60000);
+    vi.advanceTimersToNextTimer(); // 멈춤 타이머만 돈다(판단은 setImmediate로 미뤄짐)
+    expect(gone).toEqual([]);
+    reply(0); // poll 단계에서 읽힌 응답
+    await advance(0);
+    expect(gone).toEqual([]);
+    expect(logs.some((l) => l.includes('stall timer fired'))).toBe(false);
+  });
+
+  it('a lateness at or under the threshold still disconnects', async () => {
     void c.command('list-panes', 60000);
     blockFor(STALL_LATE_MS);
-    vi.advanceTimersByTime(STALL);
+    await advance(STALL);
     expect(gone).toHaveLength(1);
   });
 });

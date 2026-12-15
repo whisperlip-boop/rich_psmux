@@ -238,7 +238,10 @@ export class ControlClient extends EventEmitter {
     if (this.stallTimer) return;
     const ms = this.opts.stallMs ?? 15000;
     const due = Date.now() + ms;
-    this.stallTimer = setTimeout(() => {
+    // 타이머는 poll(stdout 읽기)보다 먼저 돈다: 이미 와 있는 psmux 출력을 먼저 읽도록 판단은 setImmediate(poll 뒤)에서 한다
+    const timer = setTimeout(() => setImmediate(() => {
+      // 그사이 응답이 와서 resetStall이 타이머를 비우거나 새로 걸었으면 이 판단은 버린다
+      if (this.stallTimer !== timer) return;
       this.stallTimer = null;
       if (this.queue.length === 0) return;
       const late = Date.now() - due;
@@ -249,7 +252,8 @@ export class ControlClient extends EventEmitter {
         return;
       }
       this.close(`stalled: no response for ${ms}ms (head: ${this.queue.head?.slice(0, 60)})`);
-    }, ms);
+    }), ms);
+    this.stallTimer = timer;
   }
 
   /**
