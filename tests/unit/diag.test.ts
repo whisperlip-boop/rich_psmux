@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
+import { argvSummary, clearLockAcks, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -29,6 +29,9 @@ describe('argvSummary', () => {
     expect(argvSummary(['a'.repeat(200)], home)).toBe(JSON.stringify(['a'.repeat(120)]));
     expect(argvSummary(Array.from({ length: 10 }, (_, i) => `a${i}`), home)).toBe(`${JSON.stringify(['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'])} +2 more`);
     expect(argvSummary(['line\nbreak'], '')).toBe('["line\\nbreak"]');
+    // 접두가 아닌 곳·여러 번 나와도 모두 가린다(정규식 문자는 글자 그대로)
+    expect(argvSummary(['--dir=C:\\Users\\someone\\a;c:\\users\\SOMEONE\\b'], home)).toBe(JSON.stringify(['--dir=%USERPROFILE%\\a;%USERPROFILE%\\b']));
+    expect(argvSummary(['C:\\Users\\a.b\\x', 'C:\\Users\\aXb'], 'C:\\Users\\a.b')).toBe(JSON.stringify(['%USERPROFILE%\\x', 'C:\\Users\\aXb']));
   });
 });
 
@@ -158,46 +161,87 @@ describe('retryLock', () => {
 
 describe('single-instance ack', () => {
   let dir = '';
-  let file = '';
+  const ack = (pid: number): string => join(dir, `lock-ack-${pid}`);
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'ack-'));
-    file = join(dir, 'lock-ack');
     logs.length = 0;
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('matches only the pid the running instance wrote; the writer overwrites', () => {
-    const write = lockAckWriter(file);
-    const seen = lockAckReader(file, 4242);
+  it('each refused launch sees only its own ack', () => {
+    const write = lockAckWriter(dir);
+    const seen = lockAckReader(dir, 4242);
     expect(seen()).toBe(false); // 아직 없음(ENOENT)은 기록하지 않는다
-    write(1111); // 이전 실행의 확인
+    write(1111); // 다른 실행의 확인
     expect(seen()).toBe(false);
     write(4242);
-    expect(readFileSync(file, 'utf8')).toBe('4242');
+    expect(readFileSync(ack(4242), 'utf8')).toBe('4242');
     expect(seen()).toBe(true);
     expect(logs).toEqual([]);
   });
 
+  it('two readers and one writer never starve each other, whatever the order', () => {
+    const write = lockAckWriter(dir);
+    const a = lockAckReader(dir, 100);
+    const b = lockAckReader(dir, 200);
+    // 두 실행의 요청이 엇갈려 들어와도(쓰기 A, 쓰기 B, 읽기 A, 쓰기 A, 읽기 B …) 각자 자기 확인을 본다
+    write(100);
+    write(200);
+    expect(a()).toBe(true);
+    write(100);
+    expect(b()).toBe(true);
+    expect(a()).toBe(true);
+  });
+
+  it('a stale ack for this pid from before the launch is ignored once cleared', () => {
+    writeFileSync(ack(4242), '4242'); // pid가 재사용된 예전 실행의 확인
+    writeFileSync(ack(5555), '5555');
+    expect(clearLockAcks(dir, 4242)).toBe(true);
+    expect(lockAckReader(dir, 4242)()).toBe(false);
+    expect(existsSync(ack(5555))).toBe(true); // 다른 실행의 확인은 그대로
+    expect(clearLockAcks(dir, 4242)).toBe(true); // 이미 없음은 성공, 기록 없음
+    expect(logs).toEqual([]);
+  });
+
+  it('the lock holder clears every leftover ack at startup', () => {
+    writeFileSync(ack(1), '1');
+    writeFileSync(ack(2), '2');
+    writeFileSync(join(dir, 'lock-ack'), '3'); // 1.1.3 개발판의 공용 파일
+    writeFileSync(join(dir, 'settings.json'), '{}');
+    expect(clearLockAcks(dir)).toBe(true);
+    expect(readdirSync(dir)).toEqual(['settings.json']);
+    expect(clearLockAcks(join(dir, 'missing'))).toBe(false);
+    expect(logs).toEqual(['warn single-instance ack list failed: ENOENT']);
+  });
+
+  it('a stale ack that cannot be deleted is reported once per call (the caller then ignores acks)', () => {
+    mkdirSync(join(ack(4242), 'x'), { recursive: true }); // 지울 수 없는 항목(폴더)
+    mkdirSync(ack(5555));
+    expect(clearLockAcks(dir, 4242)).toBe(false);
+    expect(clearLockAcks(dir)).toBe(false);
+    expect(logs).toHaveLength(2);
+    expect(logs[0]).toMatch(/^warn single-instance ack delete failed: E[A-Z]+$/);
+  });
+
   it('ignores a pid that is not a positive integer (older launches send none)', () => {
-    const write = lockAckWriter(file);
-    for (const v of [undefined, null, '4242', 0, -1, 1.5, NaN]) write(v);
-    expect(existsSync(file)).toBe(false);
+    const write = lockAckWriter(dir);
+    for (const v of [undefined, null, '4242', 0, -1, 1.5, NaN, '../x']) write(v);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
-  it('an unreadable ack is false and logged once', () => {
-    mkdirSync(file); // 폴더라 읽을 수 없다
-    const seen = lockAckReader(file, 4242);
+  it('an unreadable ack is false and logged once, with the error code only', () => {
+    mkdirSync(ack(4242)); // 폴더라 읽을 수 없다
+    const seen = lockAckReader(dir, 4242);
     expect(seen()).toBe(false);
     expect(seen()).toBe(false);
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/^warn single-instance ack read failed: /);
+    expect(logs[0]).toMatch(/^warn single-instance ack read failed: E[A-Z]+$/);
   });
 
-  it('a failed write is logged once and never throws', () => {
-    const write = lockAckWriter(join(dir, 'missing', 'lock-ack'));
+  it('a failed write is logged once, with the error code only, and never throws', () => {
+    const write = lockAckWriter(join(dir, 'missing'));
     write(4242);
     write(4242);
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/^warn single-instance ack write failed: /);
+    expect(logs).toEqual(['warn single-instance ack write failed: ENOENT']);
   });
 });

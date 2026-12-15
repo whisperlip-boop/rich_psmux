@@ -32,9 +32,15 @@ export function lagReportDue(lag: number, now: number, lastAt: number): boolean 
  *   home: 사용자 폴더(os.homedir()).
  */
 export function argvSummary(items: readonly string[], home: string): string {
-  const hide = (v: string): string => (home && v.toLowerCase().startsWith(home.toLowerCase()) ? '%USERPROFILE%' + v.slice(home.length) : v);
+  const re = home ? new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null;
+  const hide = (v: string): string => (re ? v.replace(re, '%USERPROFILE%') : v);
   const shown = items.slice(0, 8).map((v) => hide(String(v)).slice(0, 120));
   return JSON.stringify(shown) + (items.length > 8 ? ` +${items.length - 8} more` : '');
+}
+
+/** fs 오류는 코드만 남긴다(메시지에는 사용자 폴더 아래 전체 경로가 들어 있다). 코드가 없으면 메시지. */
+export function errCode(e: unknown): string {
+  return (e as NodeJS.ErrnoException | null)?.code ?? errMsg(e);
 }
 
 const mb = (bytes: number): number => Math.round(bytes / 1048576);
@@ -75,7 +81,7 @@ export function noteRunStart(file: string, pid: number, version: string, started
   try {
     text = readFileSync(file, 'utf8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `run marker read failed: ${errMsg(e)}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `run marker read failed: ${errCode(e)}`);
   }
   if (text !== null) {
     try {
@@ -89,7 +95,7 @@ export function noteRunStart(file: string, pid: number, version: string, started
   try {
     writeFileSync(file, JSON.stringify({ pid, version, startedAt: startedAt.toISOString() }));
   } catch (e) {
-    log('warn', `run marker write failed: ${errMsg(e)}`);
+    log('warn', `run marker write failed: ${errCode(e)}`);
   }
 }
 
@@ -98,7 +104,7 @@ export function clearRunMarker(file: string): void {
   try {
     unlinkSync(file);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `run marker delete failed: ${errMsg(e)}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `run marker delete failed: ${errCode(e)}`);
   }
 }
 
@@ -115,7 +121,7 @@ export function pruneCrashDumps(dir: string, keep: number): void {
   try {
     names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.dmp'));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `crash dump list failed: ${errMsg(e)}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `crash dump list failed: ${errCode(e)}`);
     return;
   }
   const files: { p: string; t: number }[] = [];
@@ -132,7 +138,7 @@ export function pruneCrashDumps(dir: string, keep: number): void {
       unlinkSync(f.p);
       removed++;
     } catch (e) {
-      log('warn', `crash dump delete failed: ${errMsg(e)}`);
+      log('warn', `crash dump delete failed: ${errCode(e)}`);
     }
   }
   log('info', `crash dumps: ${files.length} on disk (newest ${new Date(files[0].t).toISOString()}), removed ${removed} beyond the newest ${keep}`);
@@ -162,46 +168,77 @@ export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: num
   return null;
 }
 
+/** 거절된 실행 하나의 확인 파일(<앱 데이터>/lock-ack-<pid>). 실행마다 따로 두어 여러 실행이 서로의 확인을 덮어쓰지 않는다. */
+const ackFile = (dir: string, pid: number): string => join(dir, `lock-ack-${pid}`);
+
 /**
- * 실행 중인 앱 쪽: 잠금에 거절된 실행에게 "받았다"를 알리는 확인 파일 쓰기. 내용은 그 실행의 pid(덮어써서 이전 pid는 남지 않음).
+ * 실행 중인 앱 쪽: 잠금에 거절된 실행에게 "받았다"를 알리는 확인 파일 쓰기(그 실행의 pid 이름, 내용도 pid).
  * 쓰기 실패는 처음 한 번만 기록하고, 그 실행은 예전처럼 재시도 끝까지 기다린다.
  *
  * Args:
- *   file: 확인 파일(<앱 데이터>/lock-ack).
+ *   dir: 앱 데이터 폴더.
  */
-export function lockAckWriter(file: string): (pid: unknown) => void {
+export function lockAckWriter(dir: string): (pid: unknown) => void {
   let warned = false;
   return (pid) => {
-    // 다른 프로세스가 보낸 값: 양의 정수만 쓴다(1.1.2 이하는 pid를 보내지 않는다)
+    // 다른 프로세스가 보낸 값이고 파일 이름이 된다: 양의 정수만 쓴다(1.1.2 이하는 pid를 보내지 않는다)
     if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return;
     try {
-      writeFileSync(file, String(pid));
+      writeFileSync(ackFile(dir, pid as number), String(pid));
     } catch (e) {
-      if (!warned) log('warn', `single-instance ack write failed: ${errMsg(e)}`);
+      if (!warned) log('warn', `single-instance ack write failed: ${errCode(e)}`);
       warned = true;
     }
   };
 }
 
 /**
- * 거절된 실행 쪽: 확인 파일이 이 실행의 pid를 담고 있는지. 다른 pid(이전 실행의 확인)는 맞지 않는다.
+ * 거절된 실행 쪽: 이 실행의 확인 파일이 있는지. 첫 요청 전에 clearLockAcks(dir, pid)로 지워 둬야 한다(pid 재사용으로 남은 옛 확인).
  * 파일 없음은 정상(아직 확인 전). 그 밖의 읽기 실패는 처음 한 번만 기록하고 false.
  *
  * Args:
- *   file: 확인 파일(<앱 데이터>/lock-ack).
+ *   dir: 앱 데이터 폴더.
  *   pid: 이 실행의 pid.
  */
-export function lockAckReader(file: string, pid: number): () => boolean {
+export function lockAckReader(dir: string, pid: number): () => boolean {
   let warned = false;
   return () => {
     try {
-      return readFileSync(file, 'utf8').trim() === String(pid);
+      return readFileSync(ackFile(dir, pid), 'utf8').trim() === String(pid);
     } catch (e) {
       if (!warned && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
         warned = true;
-        log('warn', `single-instance ack read failed: ${errMsg(e)}`);
+        log('warn', `single-instance ack read failed: ${errCode(e)}`);
       }
       return false;
     }
   };
+}
+
+/**
+ * 확인 파일 지우기: pid가 있으면 그 실행의 것만(거절된 실행이 요청 전·끝날 때), 없으면 전부(잠금을 얻은 앱이 기동 때, 쌓이지 않게).
+ * 실패(없음 제외)는 한 번만 기록한다.
+ *
+ * Returns:
+ *   남은 파일이 없으면 true. false면 옛 확인이 남았을 수 있어 확인을 믿지 않는다.
+ */
+export function clearLockAcks(dir: string, pid?: number): boolean {
+  let names: string[];
+  try {
+    names = pid === undefined ? readdirSync(dir).filter((n) => n.startsWith('lock-ack')) : [`lock-ack-${pid}`];
+  } catch (e) {
+    log('warn', `single-instance ack list failed: ${errCode(e)}`);
+    return false;
+  }
+  let ok = true;
+  for (const n of names) {
+    try {
+      unlinkSync(join(dir, n));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      if (ok) log('warn', `single-instance ack delete failed: ${errCode(e)}`);
+      ok = false;
+    }
+  }
+  return ok;
 }

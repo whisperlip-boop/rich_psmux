@@ -94,6 +94,19 @@ describe('ControlClient stall timer', () => {
     expect(logs.some((l) => l.includes('stall timer fired'))).toBe(false);
   });
 
+  it('a reply between the timer and its deferred decision keeps the newly armed timer', async () => {
+    void c.command('list-panes', 60000);
+    void c.command('list-windows', 60000);
+    vi.advanceTimersToNextTimer(); // 멈춤 타이머만 돈다(판단은 setImmediate로 미뤄짐)
+    reply(0); // list-panes 응답 → resetStall이 list-windows용 새 타이머를 건다
+    await advance(0); // 미뤄진 옛 판단은 버려져야 한다
+    expect(gone).toEqual([]);
+    await advance(STALL - 1);
+    expect(gone).toEqual([]);
+    await advance(1);
+    expect(gone).toEqual([`stalled: no response for ${STALL}ms (head: list-windows)`]);
+  });
+
   it('a lateness at or under the threshold still disconnects', async () => {
     void c.command('list-panes', 60000);
     blockFor(STALL_LATE_MS);
