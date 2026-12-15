@@ -23,6 +23,11 @@ export function initLogger(dir: string, echoToConsole = false): void {
   echo = echoToConsole;
 }
 
+/** 로그 파일 경로(initLogger 전이면 null). main 스레드 밖 감시 워커가 같은 파일에 쓰려고 쓴다. */
+export function logFilePath(): string | null {
+  return logFile;
+}
+
 /** 한 줄 기록. 기록 실패는 앱 동작을 막지 않는다. */
 export function log(level: LogLevel, msg: string): void {
   const line = `${new Date().toISOString()} [${level}] ${msg}\n`;

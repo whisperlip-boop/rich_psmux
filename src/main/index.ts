@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from './diag';
+import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -1961,7 +1961,7 @@ async function runAuto(): Promise<void> {
 /**
  * 기동 직후 LAG_PROBE_MS 동안 main 이벤트 루프 멈춤을 잰다. 타이머가 LAG_WARN_MS 넘게 늦으면 경고 1줄, 끝나면 요약 1줄.
  * 그 뒤에는 LAG_IDLE_TICK_MS 간격으로 계속 재고, LAG_REPORT_MS 넘는 멈춤은 메모리·프로세스 요약과 함께 경고(LAG_REPORT_GAP_MS에 최대 1줄).
- * 시스템 절전 중의 시간은 멈춤으로 세지 않는다.
+ * 시스템 절전 중의 시간은 멈춤으로 세지 않는다. 매 틱이 main 밖 멈춤 감시(startHangWatch)의 심장박동이다(멈춘 채 강제 종료돼도 기록이 남게).
  * 창 "응답 없음"이 main 스레드 멈춤(동기 작업·프로세스 생성)인지 단순 대기인지 로그로 구분하려는 진단.
  */
 function startLagProbe(): void {
@@ -1972,12 +1972,14 @@ function startLagProbe(): void {
   let reportedAt = 0;
   let tick = LAG_TICK_MS;
   let asleep = false;
+  const beat = startHangWatch();
   powerMonitor.on('suspend', () => (asleep = true));
   powerMonitor.on('resume', () => {
     asleep = false;
     last = Date.now();
   });
   const probe = (): void => {
+    beat();
     const now = Date.now();
     const lag = now - last - tick;
     last = now;

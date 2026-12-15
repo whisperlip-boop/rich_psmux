@@ -2,10 +2,11 @@
 
 import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 import type { ProcessMetric } from 'electron';
 
-import { errMsg, log } from './logger';
+import { errMsg, log, logFilePath } from './logger';
 
 /** 기동 감시가 끝난 뒤 main 이벤트 루프가 이 값(ms) 넘게 멈추면 경고. */
 export const LAG_REPORT_MS = 1000;
@@ -241,4 +242,80 @@ export function clearLockAcks(dir: string, pid?: number): boolean {
     }
   }
   return ok;
+}
+
+/** main 스레드 멈춤 감시 상태(감시 워커가 1 s마다 갱신). */
+export interface HangState {
+  /** 마지막으로 본 심장박동 카운터. */
+  beat: number;
+  /** 박동 없이 연속으로 깬 횟수(≈초). */
+  missed: number;
+  /** 다음 줄을 남길 missed 값(5, 10, 20, 40 ...). */
+  next: number;
+  /** 마지막으로 박동을 본 시각(ms). */
+  since: number;
+}
+
+/**
+ * 감시 워커가 1 s마다 깰 때 부른다. 남길 줄(없으면 null)을 돌려주고 s를 갱신한다.
+ * 멈춤 길이는 벽시계 차이가 아니라 박동 없이 깬 횟수로 센다: 절전·시계 변경은 한 번 빠진 박동으로만 보여 줄이 남지 않는다.
+ * 워커 소스에 toString으로 들어가므로 바깥 식별자(상수·import)를 쓰지 않는다.
+ *
+ * Args:
+ *   s: 감시 상태(제자리 갱신).
+ *   beat: 지금 심장박동 카운터.
+ *   now: 지금 시각(ms, 줄에 넣는 시작 시각에만 쓴다).
+ */
+export function hangStep(s: HangState, beat: number, now: number): string | null {
+  if (beat !== s.beat) {
+    const back = s.missed >= 5 ? `main thread responsive again after ~${s.missed} s blocked (no heartbeat since ${new Date(s.since).toISOString()})` : null;
+    s.beat = beat;
+    s.missed = 0;
+    s.next = 5;
+    s.since = now;
+    return back;
+  }
+  if (++s.missed < s.next) return null;
+  s.next *= 2;
+  return `main thread blocked ~${s.missed} s (no heartbeat since ${new Date(s.since).toISOString()})`;
+}
+
+/**
+ * 감시 워커 소스. 별도 파일 대신 eval 소스로 둬 esbuild 번들·asar 안에서도 경로 걱정 없이 로드된다.
+ * 1 s마다 깨어 박동을 비교하고, 줄마다 appendFileSync 한 번(log()와 같은 형식)으로 쓴다. 쓰기 실패는 무시(logger와 같음).
+ * shortcut: 로그 교체(5MB)는 main의 log()만 한다. 워커 줄은 많아야 몇 줄이라 그대로 둔다.
+ */
+export const HANG_WATCH_SRC = `
+const { workerData } = require('node:worker_threads');
+const { appendFileSync } = require('node:fs');
+const hangStep = ${hangStep.toString()};
+const beats = new Int32Array(workerData.sab);
+const s = { beat: Atomics.load(beats, 0), missed: 0, next: 5, since: Date.now() };
+for (;;) {
+  Atomics.wait(beats, 1, 0, 1000);
+  const line = hangStep(s, Atomics.load(beats, 0), Date.now());
+  if (!line) continue;
+  try {
+    appendFileSync(workerData.file, new Date().toISOString() + ' [warn] ' + line + '\\n');
+  } catch { /* 디스크 오류 무시 */ }
+}`;
+
+/**
+ * main 스레드 멈춤을 main 밖(워커 스레드)에서 기록한다. main이 멈춘 채 강제 종료돼도 줄이 이미 디스크에 있게.
+ * 관찰만 한다: 아무것도 끝내거나 다시 띄우지 않는다. 워커는 종료를 붙잡지 않는다(unref). 워커 오류는 1줄 남기고 감시만 멈춘다.
+ * 돌려준 함수(심장박동)를 main이 1 s 이하 간격으로 불러야 한다.
+ */
+export function startHangWatch(): () => void {
+  const file = logFilePath();
+  if (!file) return () => {};
+  try {
+    const beats = new Int32Array(new SharedArrayBuffer(8)); // [0] 박동 카운터, [1] 워커가 잠드는 자리(늘 0)
+    const w = new Worker(HANG_WATCH_SRC, { eval: true, workerData: { sab: beats.buffer, file } });
+    w.on('error', (e) => log('warn', `hang watch stopped: ${errMsg(e)}`));
+    w.unref();
+    return () => void Atomics.add(beats, 0, 1);
+  } catch (e) {
+    log('warn', `hang watch not started: ${errMsg(e)}`);
+    return () => {};
+  }
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearLockAcks, clearRunMarker, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
+import { argvSummary, clearLockAcks, clearRunMarker, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', () => ({ log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -243,5 +243,52 @@ describe('single-instance ack', () => {
     write(4242);
     write(4242);
     expect(logs).toEqual(['warn single-instance ack write failed: ENOENT']);
+  });
+});
+
+describe('hangStep', () => {
+  const T0 = Date.UTC(2026, 11, 15, 1, 0, 0);
+  const since = new Date(T0).toISOString();
+  const fresh = (): HangState => ({ beat: 0, missed: 0, next: 5, since: T0 });
+  /** 박동 없이 n번 깨우고, 나온 줄을 깬 순서(1부터)와 함께 돌려준다. */
+  const idle = (s: HangState, n: number): [number, string][] => {
+    const out: [number, string][] = [];
+    for (let i = 1; i <= n; i++) {
+      const line = hangStep(s, s.beat, T0 + i * 1000);
+      if (line) out.push([i, line]);
+    }
+    return out;
+  };
+
+  it('logs at 5 missed wake-ups, then only at 10, 20, 40 ...', () => {
+    const s = fresh();
+    expect(idle(s, 80)).toEqual([5, 10, 20, 40, 80].map((n) => [n, `main thread blocked ~${n} s (no heartbeat since ${since})`]));
+  });
+  it('logs one resume line with the total when the heartbeat returns, then starts over', () => {
+    const s = fresh();
+    idle(s, 12);
+    expect(hangStep(s, 1, T0 + 13_000)).toBe(`main thread responsive again after ~12 s blocked (no heartbeat since ${since})`);
+    expect(s).toEqual({ beat: 1, missed: 0, next: 5, since: T0 + 13_000 });
+    expect(hangStep(s, 2, T0 + 14_000)).toBeNull();
+  });
+  it('stays silent for gaps shorter than 5 wake-ups (one missed tick after sleep / resume)', () => {
+    const s = fresh();
+    expect(idle(s, 1)).toEqual([]);
+    expect(hangStep(s, 1, T0 + 2000)).toBeNull();
+    expect(idle(s, 4)).toEqual([]);
+    expect(hangStep(s, 2, T0 + 7000)).toBeNull();
+  });
+  it('counts wake-ups, not wall-clock time (clock jumps between 4 wake-ups log nothing)', () => {
+    const s = fresh();
+    for (const dt of [3_600_000, -3_600_000, 86_400_000, 1]) expect(hangStep(s, 0, T0 + dt)).toBeNull();
+  });
+  it('is self-contained so the worker source can embed it with toString', () => {
+    const embedded = new Function(`return ${hangStep.toString()}`)() as typeof hangStep;
+    const s = fresh();
+    for (let i = 0; i < 4; i++) expect(embedded(s, 0, T0)).toBeNull();
+    expect(embedded(s, 0, T0)).toBe(`main thread blocked ~5 s (no heartbeat since ${since})`);
+  });
+  it('worker source parses (compiled, not run)', () => {
+    expect(() => new Function(HANG_WATCH_SRC)).not.toThrow();
   });
 });
