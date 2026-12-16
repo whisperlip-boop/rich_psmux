@@ -177,7 +177,7 @@ export const DIAG_LOG_TAIL_BYTES = 5 * 1024 * 1024;
  * 파일 끝 maxBytes 이하를 UTF-8로 읽는다. 앞을 잘랐으면 첫 줄바꿈 뒤부터(잘린 줄·쪼개진 글자를 버린다).
  *
  * Returns:
- *   내용, 파일이 없으면 null. 그 밖의 읽기 오류는 던진다.
+ *   내용(앞을 잘랐는데 창 안에 줄바꿈이 없으면 생략 표시 한 줄), 파일이 없으면 null. 그 밖의 읽기 오류는 던진다.
  */
 export async function readTail(file: string, maxBytes: number): Promise<string | null> {
   let fh: FileHandle;
@@ -193,7 +193,10 @@ export async function readTail(file: string, maxBytes: number): Promise<string |
     const buf = Buffer.alloc(size - start);
     const { bytesRead } = await fh.read(buf, 0, buf.length, start);
     const got = buf.subarray(0, bytesRead);
-    return (start > 0 ? got.subarray(got.indexOf(0x0a) + 1) : got).toString('utf8');
+    if (start === 0) return got.toString('utf8');
+    const nl = got.indexOf(0x0a);
+    // 창 안에 줄바꿈이 없으면 잘린 한 줄뿐: 쪼개진 글자·앞이 잘려 가리기를 피한 토큰을 내보내지 않는다
+    return nl < 0 ? '(line longer than the tail limit, omitted)' : got.subarray(nl + 1).toString('utf8');
   } finally {
     await fh.close();
   }

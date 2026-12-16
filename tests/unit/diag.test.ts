@@ -394,3 +394,14 @@ describe('diagnostics export', () => {
     expect(listCrashDumps(dir)).toEqual([`new.DMP  4 bytes  ${new Date(2000_000).toISOString()}`, `old.dmp  2 bytes  ${new Date(1000_000).toISOString()}`]);
   });
 });
+  it('readTail: exactly maxBytes is returned whole; a cut window with no newline becomes a marker line', async () => {
+    const f = join(dir, 'app.log');
+    writeFileSync(f, `${'a'.repeat(29)}\n`);
+    expect(await readTail(f, 30)).toBe(`${'a'.repeat(29)}\n`);
+    writeFileSync(f, `x\n${'한'.repeat(40)}`); // 마지막 줄이 창보다 길고 창이 글자 중간에서 시작
+    expect(await readTail(f, 31)).toBe('(line longer than the tail limit, omitted)');
+  });
+
+    writeFileSync(join(dir, 'file'), 'x');
+    expect(listCrashDumps(join(dir, 'file'))).toEqual([expect.stringMatching(/^\(list failed: E[A-Z]+\)$/)]);
+    rmSync(join(dir, 'file'));
