@@ -397,6 +397,19 @@ describe('diagnostics export', () => {
     expect(out.toLowerCase()).not.toContain('someone');
   });
 
+  it('diagnosticsText cuts the typed text and pane content of old control-mode lines', () => {
+    const log = [
+      `[cc s] drift detail: block end 3 lines ["pane secret text", "x"]; queue 1 head=send-keys -t %3 -l 'typed words' #5`,
+      `[cc s] closed: stalled: no response for 15000ms (head: send-keys -t %3 -l 'typed words')`,
+      'ordinary line stays',
+    ].join('\n');
+    const out = diagnosticsText([], [], [{ name: 'app.log', text: log }], '');
+    expect(out).not.toContain('typed words');
+    expect(out).not.toContain('pane secret text');
+    expect(out).toContain('[cc s] drift detail: block end 3 lines [<omitted>\n');
+    expect(out).toContain('(head: <omitted>\nordinary line stays\n');
+  });
+
   it('readTail returns null for a missing file, the whole file when small, and at most maxBytes cut at a newline', async () => {
     const f = join(dir, 'app.log');
     expect(await readTail(f, 100)).toBeNull();

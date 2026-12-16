@@ -237,7 +237,9 @@ export function secretMask(s: string): string {
 export function diagnosticsText(header: readonly string[], dumps: readonly string[], logs: readonly { name: string; text: string | null }[], home: string): string {
   const parts = [...header, '', '== crash dumps ==', ...dumps];
   for (const l of logs) parts.push('', `== ${l.name} ==`, l.text === null ? '(missing)' : l.text.replace(/\n$/, ''));
-  return secretMask(homeMask(home)(`${parts.join('\n')}\n`));
+  // 1.1.3 이하 control mode 줄은 큐 머리 명령(입력한 글자)·응답 블록 본문(칸 내용)을 담았다: 그 자리부터 줄 끝까지 뺀다
+  const text = parts.join('\n').replace(/( lines \[| head=|\(head: )[^\n]*/g, '$1<omitted>');
+  return secretMask(homeMask(home)(`${text}\n`));
 }
 
 /**
