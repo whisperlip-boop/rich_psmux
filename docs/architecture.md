@@ -121,3 +121,105 @@ since done; switching the target pane swaps the card at once; the main log has n
 
 - Whether Claude Code raises a permission prompt for `AskUserQuestion`; if it does, "approval" masks "question".
 - That an interrupted tool writes an error `toolResult` (see 1.7).
+
+## 2. Hung-instance launch notice, hang watch before ready, diagnostics export (R2a, R6a, R12; architect 2026-12-16; Rich 1.1.4 WP2)
+
+Line numbers refer to `feat/1.1.4` on 2026-12-16. No new module, dependency or setting: pure helpers in
+`src/main/diag.ts` (unit-tested), wiring in `src/main/index.ts`, and one button in the About dialog for R12.
+
+### 2.1 R2a: notice when the running instance does not answer (notice only, nothing is killed)
+
+Evidence (read in the Electron v45.0.0 patch and Chromium 156.0.8078.48 source, not observed live):
+`requestSingleInstanceLock` sends `WM_COPYDATA` by `SendMessageTimeout(SMTO_ABORTIFHUNG, 20 s)`
+(`chrome_process_finder.cc`). On timeout with the window still alive it reports "hung"; if that thread has a visible
+window Chromium asks `DisplayShouldKillMessageBox`, which Electron's `process_singleton.patch` stubs to
+`return false`, so the call returns false ("quit silently") and kills nothing. So the 28 s = up to 20 s inside the
+first lock call (about 0 s when Windows already flags the window as hung) + our 8 s `retryLock` (`LOCK_WAIT_MS`,
+`index.ts:80`) that never sees an ack. The 20 s is Chromium's and cannot be changed from JS. Decision: keep our 8 s
+(it exists for an instance that is still exiting; skipping it would call such an instance "not responding"). The
+notice appears when the launch gives up today: about 8 s after launch, at most about 28 s.
+
+Who shows it: the refused launch (B), because the running instance (A) is blocked. B waits for `app.whenReady()`
+(system locale and dialogs are reliable only after ready), calls `setLang(effectiveLang())` (B only reads
+settings), shows a native `dialog.showMessageBox` without a parent window, then quits.
+Telling cases apart (B sees only the ack and the lock): healthy A acks during the retry → silent quit (as today);
+exiting A frees the lock → B starts (as today); starting A acks once its window exists (normally well under 8 s) →
+silent; no ack and no lock after the full retry → notice. No notice when the ack channel is not trusted
+(`ackCleared` false) or the retry did not run (the `hasSingleInstanceLock()` guard, or `retryLock` threw).
+
+Changes:
+- `diag.ts`: `lockNoAnswer(retried: boolean, ackTrusted: boolean, acked: boolean): boolean` =
+  `retried && ackTrusted && !acked` (called only when the lock was not obtained).
+- `index.ts` `acquireSingleInstanceLock` (:2017): returns `'locked' | 'refused' | 'noAnswer'`; the existing quit log
+  line says `it answered` / `gave up` / `no answer, notice shown`. Callers: `gotLock` (:82) and the branch (:2055).
+- `index.ts` :2055: `'refused'` → `app.quit()` as today; `'noAnswer'` → `app.whenReady()` → `dialog.showMessageBox({
+  type: 'warning', title: 'Rich psmux', message: tr('launch.noAnswer'), detail: tr('launch.noAnswer.detail'),
+  buttons: [tr('common.close')], noLink: true })`, `.catch` logs, `.finally(() => app.quit())`.
+- i18n: `launch.noAnswer` "Rich psmux is already running but is not responding."; `launch.noAnswer.detail` "This
+  launch was closed. Wait until the open Rich psmux window responds, then try again." Reused: `common.close`. The
+  title is the product name, not translated (as in the About heading).
+
+Edge cases: a running 1.1.2 or older writes no ack → false notice (only when an old build runs next to 1.1.4); A
+recovers while the notice is open → it stays until closed; several launches → one notice each; A hung with NO visible
+window (before its window exists or after it closed): Chromium kills A (`RESULT_CODE_HUNG`) and B starts. That is
+existing behaviour, unchanged here, and relevant to R2b.
+Test without a hang: `lockNoAnswer` truth table in `tests/unit/diag.test.ts`; `retryLock` tests stay.
+
+### 2.2 R6a: hang watch from the lock on, not from ready
+
+Today `startHangWatch()` and its heartbeat sit in `startLagProbe()` (:1975, :1986), which starts at ready.
+Decision: call `startHangWatch()` as the first statement of the `gotLock` branch (`index.ts:2057`, before
+`clearLockAcks`, crash dump pruning and `crashReporter.start`) and feed it with its own `setInterval(beat, 500).unref()`;
+remove the `startHangWatch()` call and `beat()` from `startLagProbe`. Not in B: its main thread sleeps on purpose in
+`retryLock` and would write false "blocked" lines into the shared app.log.
+No new failure mode: `startHangWatch` already catches a throwing `new Worker` and logs worker errors; the worker is
+`unref`ed; `SharedArrayBuffer` / `Atomics` already run before ready (`retryLock`). If Node timers do not fire while
+Chromium initialises before ready (not verified), a stretch over 5 s is logged as "main thread blocked": true in that
+no JS ran, and it is the record R1 needs. Update the comments at `diag.ts:262-264`, `:307-308` and `index.ts:1964`.
+Test: wiring only; existing `hangStep` / `HANG_WATCH_SRC` tests stay; typecheck.
+
+### 2.3 R12: Export Diagnostics (About dialog, Logs row, next to "Open Log Folder")
+
+Flow: button → `window.ctd.exportDiagnostics()` → IPC `app:exportDiagnostics` (next to `app:openLogs`, :1671) →
+`dialog.showSaveDialog(win, { title: tr('dialog.exportDiagnostics'), defaultPath:
+'rich-psmux-diagnostics-<yyyyMMdd-HHmmss>.txt', filters: [{ name: tr('dialog.textFiles'), extensions: ['txt'] }] })`
+→ build the text → one `fs.promises.writeFile` to the chosen path → `ExportDiagnosticsResultDto { ok: boolean;
+canceled: boolean }` → About status line. No network, no upload, no Explorer window. One log line:
+`diagnostics exported (<n> bytes)` or `diagnostics export failed: <errCode>`.
+File content (UTF-8 text), in order:
+1. Header: app version, Electron, Chromium, `os.release()`, `process.arch`, export time (ISO). No host or user name.
+2. `== crash dumps ==`: every `*.dmp` in `<data>/Crashpad/reports` as `name  size bytes  mtime ISO`, newest first, or
+   `(none)` / `(list failed: <code>)`. Dump files are only listed, never read or copied.
+3. `== app.1.log ==` then `== app.log ==`: the last 5 MiB of each (cut at the first newline after the start), or
+   `(missing)`. The hang-watch lines are already in these files and are not extracted again.
+Masking: every log line and dump name goes through `homeMask(os.homedir())` again (lines from 1.1.3 and older and the
+worker's lines were written unmasked; the mask is idempotent), then `secretMask`, which replaces `sk-ant-…`, the value
+after `Bearer` / `Authorization:`, JWT-shaped `eyJ….….…`, and `token|access_token|refresh_token|api_key|password|secret`
+`=`/`:` values with `<redacted>`. No `log(` call writes a token today (grep); this is a backstop.
+Size bound: at most 2 × 5 MiB of log plus a few hundred bytes.
+Changes: `diag.ts` `listCrashDumps(dir)`, `readTail(file, maxBytes)`, `secretMask(s)`,
+`diagnosticsText(header, dumps, logs, home)` (pure); `index.ts` handler; `src/shared/api.ts` DTO + method;
+`src/preload/index.ts`; `AboutDialog.tsx` second button in the Logs row with `safeIpc(…, t('action.exportDiagnostics'))`.
+i18n: `about.exportDiagnostics` "Export Diagnostics…"; `about.exportDone` "Diagnostics saved.";
+`about.exportFailed` "Couldn't save the diagnostics file."; `action.exportDiagnostics` "export diagnostics";
+`dialog.exportDiagnostics` "Export Diagnostics"; `dialog.textFiles` "Text Files". `Dict` is `Record<MsgKey, …>`, so every
+locale file needs the new keys for the typecheck: English placeholder there until the translator runs (both items).
+Edge cases: cancel → no file, no message; write failure → `about.exportFailed`; a log rotated during the export → that
+section may miss a few lines; masking 10 MiB can block main briefly (the lag probe logs anything over 1 s). Not
+masked: a projects folder name built from the 8.3 short path (backlog), paths outside the profile, session and agent
+names.
+Test: `diagnosticsText` masks `\`, `/`, 8.3 and encoded profile forms and each secret shape, keeps section order and
+`(none)` / `(missing)`; `readTail` cuts at a newline and respects the bound; `listCrashDumps` sorts and skips non-`.dmp`.
+
+### 2.4 Work packages (one developer; W1, W2, W3 independent, any order)
+
+| WP | Files | Done when |
+|---|---|---|
+| W1 R2a | `diag.ts`, `index.ts` (:82, :2017-2058), `i18n/*.ts`, `tests/unit/diag.test.ts` | truth table passes; typecheck; quit line shows the three outcomes |
+| W2 R6a | `index.ts` (:1964-1986, :2057), `diag.ts` comments | typecheck + unit pass; `startHangWatch` called once, only in the `gotLock` branch |
+| W3 R12 | `diag.ts`, `index.ts`, `api.ts`, `preload/index.ts`, `AboutDialog.tsx`, `i18n/*.ts`, `tests/unit/diag.test.ts` | the tests above; typecheck; build |
+
+### 2.5 Unverified
+
+- The Electron/Chromium path is read from source, not run. The 20 s + 8 s split of the observed 28 s is inferred.
+- Whether Node timers fire before `ready` in the Electron main process.
