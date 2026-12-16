@@ -17,5 +17,10 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
 - **Hang watch**: nothing is logged before `ready`; the line has no stack of the hung thread.
 - **Bidi override characters in file names**: `clean` in `src/main/activity/transcript.ts:38` keeps U+202A-202E and
   U+2066-2069.
+- **Usage value drifts down after a reload** (user, 2026-12-15): right after a reload the usage shows the correct
+  value; some time later it shows 1-2 % less. Seen on a capture: session limit 29 % at "resets in 1 h 39 min", then
+  28 % at "1 h 38 min", both stamped "just now", weekly rows unchanged at 40 % and 38 %; the user says other rows
+  drift too. Find the cause before changing anything (suspects, none checked: the
+  cached usage file against the live answer, a second source overwriting the first, rounding on one of the paths).
 - **Wording review**: fil, es-419, ml, gu.
 - **Not verified**: a native menu or file dialog held open over 8 s may log a false "main thread blocked" line.
