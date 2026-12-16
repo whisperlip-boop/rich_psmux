@@ -69,6 +69,7 @@ const api: CtdApi = {
   notify: (tabId, pane, title, body) => ipcRenderer.send('app:notify', tabId, pane, title, body),
   onFocusPane: (cb) => on('app:focusPane', cb),
   openLogs: () => ipcRenderer.invoke('app:openLogs'),
+  exportDiagnostics: () => ipcRenderer.invoke('app:exportDiagnostics'),
   refreshUsage: () => ipcRenderer.invoke('usage:refresh'),
   onUsage: (cb) => on('usage:update', cb),
   renameHistory: (key, title) => ipcRenderer.invoke('history:rename', key, title),

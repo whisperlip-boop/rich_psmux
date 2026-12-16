@@ -229,6 +229,12 @@ export interface OpenLogsResultDto {
   path: string;
 }
 
+/** 진단 내보내기 결과. 취소면 canceled=true(안내 없음), 실패면 ok=false·canceled=false. */
+export interface ExportDiagnosticsResultDto {
+  ok: boolean;
+  canceled: boolean;
+}
+
 /** 히스토리 "세션 끊기…" 결과. */
 export interface HistoryStopDto {
   ok: boolean;
@@ -480,6 +486,8 @@ export interface CtdApi {
   onFocusPane(cb: (tabId: string, pane: string) => void): Unsub;
   /** 로그 폴더(<앱 데이터>/logs) 열기. 실패하면 ok=false와 그 경로. */
   openLogs(): Promise<OpenLogsResultDto>;
+  /** 진단 내보내기: 저장 대화 상자 → 머리글·크래시 덤프 목록·로그 꼬리(사용자 폴더·인증 값 가림)를 .txt 한 개로. 보내지 않는다. */
+  exportDiagnostics(): Promise<ExportDiagnosticsResultDto>;
   /** 사용량 ↻: /api/oauth/usage 1회 조회 후 표시 상태. 실패는 error에 현재 UI 언어 한 줄. */
   refreshUsage(): Promise<UsageDto>;
   onUsage(cb: (u: UsageDto) => void): Unsub;

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearLockAcks, clearRunMarker, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
+import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, secretMask } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -317,3 +317,59 @@ describe('hangStep', () => {
   });
 });
 
+describe('diagnostics export', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'diag-x-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('secretMask redacts token-like values and keeps ordinary text', () => {
+    const fake = 'sk-ant-api03-FAKE_only-for-test';
+    const jwt = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl';
+    const out = secretMask(`key ${fake}; Authorization: Bearer abc.def; bearer xyz123; ${jwt}; access_token=t0k3n&x=1; "refreshToken":"r3fr3sh"; password: hunter2; tokens: 5`);
+    for (const s of [fake, 'abc.def', 'xyz123', jwt, 't0k3n', 'r3fr3sh', 'hunter2']) expect(out).not.toContain(s);
+    expect(out).toContain('x=1');
+    expect(out).toContain('tokens: 5');
+    expect(secretMask(out)).toBe(out); // 두 번 걸러도 같다
+  });
+
+  it('diagnosticsText keeps the section order, marks missing parts and masks profile paths and secrets', () => {
+    const home = 'C:\\Users\\someone';
+    const log = `a C:\\Users\\someone\\x\nb C:/Users/someone/y\nc C:\\Users\\SOMEON~1\\z\nd projects\\C--Users-someone-proj\ne sk-ant-api03-FAKE\n`;
+    const out = diagnosticsText(['Rich psmux 1.1.4'], ['(none)'], [{ name: 'app.1.log', text: null }, { name: 'app.log', text: log }], home);
+    expect(out).toBe([
+      'Rich psmux 1.1.4', '', '== crash dumps ==', '(none)', '', '== app.1.log ==', '(missing)', '', '== app.log ==',
+      'a %USERPROFILE%\\x', 'b %USERPROFILE%/y', 'c %USERPROFILE%\\z', 'd projects\\%USERPROFILE%-proj', 'e <redacted>', '',
+    ].join('\n'));
+    expect(out.toLowerCase()).not.toContain('someone');
+  });
+
+  it('readTail returns null for a missing file, the whole file when small, and at most maxBytes cut at a newline', async () => {
+    const f = join(dir, 'app.log');
+    expect(await readTail(f, 100)).toBeNull();
+    writeFileSync(f, 'one\ntwo\n');
+    expect(await readTail(f, 100)).toBe('one\ntwo\n');
+    writeFileSync(f, `${'x'.repeat(50)}\n${'y'.repeat(20)}\nlast\n`);
+    const t = await readTail(f, 30);
+    expect(t).toBe(`${'y'.repeat(20)}\nlast\n`); // 77바이트 중 끝 30바이트 창은 x줄 끝에서 시작 → 첫 줄바꿈 뒤부터
+    expect(Buffer.byteLength(t!)).toBeLessThanOrEqual(30);
+    // 실제 한도(5 MiB): 그보다 큰 로그도 끝 5 MiB 이하만
+    writeFileSync(f, `${'z'.repeat(99)}\n`.repeat(Math.ceil(DIAG_LOG_TAIL_BYTES / 100) + 500));
+    const big = await readTail(f, DIAG_LOG_TAIL_BYTES);
+    expect(Buffer.byteLength(big!)).toBeLessThanOrEqual(DIAG_LOG_TAIL_BYTES);
+    expect(Buffer.byteLength(big!)).toBeGreaterThan(DIAG_LOG_TAIL_BYTES - 100);
+    expect(big!.startsWith('z')).toBe(true);
+  });
+
+  it('listCrashDumps lists .dmp only, newest first, with size and time; (none) when empty or missing', () => {
+    expect(listCrashDumps(join(dir, 'missing'))).toEqual(['(none)']);
+    expect(listCrashDumps(dir)).toEqual(['(none)']);
+    writeFileSync(join(dir, 'old.dmp'), 'ab');
+    writeFileSync(join(dir, 'new.DMP'), 'abcd');
+    writeFileSync(join(dir, 'notes.txt'), 'x');
+    utimesSync(join(dir, 'old.dmp'), new Date(1000_000), new Date(1000_000));
+    utimesSync(join(dir, 'new.DMP'), new Date(2000_000), new Date(2000_000));
+    expect(listCrashDumps(dir)).toEqual([`new.DMP  4 bytes  ${new Date(2000_000).toISOString()}`, `old.dmp  2 bytes  ${new Date(1000_000).toISOString()}`]);
+  });
+});

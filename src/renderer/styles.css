@@ -607,6 +607,8 @@ button:disabled .ico { background-color: var(--placeholder); }
 .about .btn-secondary { display: inline-flex; align-items: center; }
 /* 앱 정보 표 안 [로그 폴더 열기]: 표 행 높이에 맞춤(대화상자 버튼 줄 여백 없음) */
 .about .about__logs { margin-top: 0; height: 26px; }
+/* 같은 칸의 [진단 내보내기…]: 긴 번역이면 다음 줄로 */
+.about__logs-row { display: flex; flex-wrap: wrap; gap: 6px; }
 /* 긴 번역(ml·ta)에서 버튼을 줄여 말줄임하지 않고 줄바꿈한다. 위 간격을 줄에 두어 두 번째 줄 버튼에 16이 또 붙지 않게 하고, flex-end라 닫기는 마지막 줄 오른쪽 끝에 남는다 */
 .about > .modal__actions { flex-wrap: wrap; row-gap: 8px; margin-top: 16px; }
 .about > .modal__actions > button { flex: 0 0 auto; margin-top: 0; white-space: nowrap; text-overflow: clip; }

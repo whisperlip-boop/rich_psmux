@@ -141,6 +141,13 @@ export function AboutDialog({ state, checked, onToggle, onStarted, onClose }: Ab
     if (r && !r.ok) setMsg(t('about.openLogsFailed', { path: r.path }));
   };
 
+  // 진단 내보내기: 취소는 안내 없음, 실패는 main이 기록하고 여기서는 상태 줄에 알린다
+  const exportDiagnostics = async (): Promise<void> => {
+    setMsg(null);
+    const r = await safeIpc(() => window.ctd.exportDiagnostics(), null, setMsg, t('action.exportDiagnostics'));
+    if (r && !r.canceled) setMsg(t(r.ok ? 'about.exportDone' : 'about.exportFailed'));
+  };
+
   const statusCell = (r: UpdateRowDto) => {
     const label = r.status === 'unknown' ? null : t(STATUS_LABEL[r.status]);
     const why = r.status === 'failed' && r.reason ? t('about.failReason', { name: rowName(r), reason: t(`about.reason.${r.reason}` as MsgKey) }) : null;
@@ -172,7 +179,7 @@ ${why}` : label} aria-describedby={why ? `upd-why-${r.id}` : undefined}>
             <tr><th>{t('about.version')}</th><td>{info?.version ?? '-'}</td></tr>
             <tr><th>Electron</th><td>{info ? `${info.electron} (Chromium ${info.chrome})` : '-'}</td></tr>
             <tr><th>{t('about.license')}</th><td>MIT</td></tr>
-            <tr><th>{t('about.logs')}</th><td><button class="btn-secondary about__logs" onClick={() => void openLogs()}>{t('about.openLogs')}</button></td></tr>
+            <tr><th>{t('about.logs')}</th><td><div class="about__logs-row"><button class="btn-secondary about__logs" onClick={() => void openLogs()}>{t('about.openLogs')}</button><button class="btn-secondary about__logs" onClick={() => void exportDiagnostics()}>{t('about.exportDiagnostics')}</button></div></td></tr>
           </tbody>
         </table>
         <div class="about__sep" />

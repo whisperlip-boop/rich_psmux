@@ -1,6 +1,7 @@
 // 앱이 멈추거나 사라졌을 때 원인을 app.log에서 찾기 위한 진단 도우미(Electron 의존 없음, 단위 테스트 대상).
 
 import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
@@ -142,6 +143,86 @@ export function pruneCrashDumps(dir: string, keep: number): void {
     }
   }
   log('info', `crash dumps: ${files.length} on disk (newest ${new Date(files[0].t).toISOString()}), removed ${removed} beyond the newest ${keep}`);
+}
+
+/**
+ * 진단 내보내기용 크래시 덤프 목록: `이름  크기 bytes  수정 시각`, 최신 먼저. 덤프 내용은 읽지 않는다.
+ *
+ * Returns:
+ *   줄 목록. 없으면 ['(none)'], 목록 실패면 ['(list failed: 코드)'].
+ */
+export function listCrashDumps(dir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.dmp'));
+  } catch (e) {
+    return [(e as NodeJS.ErrnoException).code === 'ENOENT' ? '(none)' : `(list failed: ${errCode(e)})`];
+  }
+  const files: { n: string; size: number; t: number }[] = [];
+  for (const n of names) {
+    try {
+      const st = statSync(join(dir, n));
+      files.push({ n, size: st.size, t: st.mtimeMs });
+    } catch { /* 그사이 사라짐 */ }
+  }
+  if (files.length === 0) return ['(none)'];
+  files.sort((a, b) => b.t - a.t);
+  return files.map((f) => `${f.n}  ${f.size} bytes  ${new Date(f.t).toISOString()}`);
+}
+
+/** 진단 내보내기에 넣을 로그 파일마다의 최대 크기(끝부분, 5 MiB). */
+export const DIAG_LOG_TAIL_BYTES = 5 * 1024 * 1024;
+
+/**
+ * 파일 끝 maxBytes 이하를 UTF-8로 읽는다. 앞을 잘랐으면 첫 줄바꿈 뒤부터(잘린 줄·쪼개진 글자를 버린다).
+ *
+ * Returns:
+ *   내용, 파일이 없으면 null. 그 밖의 읽기 오류는 던진다.
+ */
+export async function readTail(file: string, maxBytes: number): Promise<string | null> {
+  let fh: FileHandle;
+  try {
+    fh = await open(file, 'r');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+  try {
+    const size = (await fh.stat()).size;
+    const start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, start);
+    const got = buf.subarray(0, bytesRead);
+    return (start > 0 ? got.subarray(got.indexOf(0x0a) + 1) : got).toString('utf8');
+  } finally {
+    await fh.close();
+  }
+}
+
+/** 인증 정보처럼 보이는 값을 <redacted>로(진단 내보내기의 안전망: 지금 log()가 토큰을 쓰는 곳은 없다). */
+export function secretMask(s: string): string {
+  return s
+    .replace(/sk-ant-[A-Za-z0-9_-]+/g, '<redacted>')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '<redacted>')
+    .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"',;]+/gi, '$1<redacted>')
+    .replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1<redacted>')
+    .replace(/\b([A-Za-z_]*(?:token|secret|password|api_?key))(["']?\s*[:=]\s*["']?)[^\s"',;&<]+/gi, '$1$2<redacted>');
+}
+
+/**
+ * 진단 내보내기 파일 내용: 머리글, 크래시 덤프 목록, 로그 꼬리 순. 전체를 사용자 폴더 가리기(옛 줄·워커 줄은 가리지 않고 쓰였다) →
+ * secretMask 순으로 한 번 더 거른다.
+ *
+ * Args:
+ *   header: 머리글 줄(버전 등, 호스트·사용자 이름 없음).
+ *   dumps: listCrashDumps 결과.
+ *   logs: 이름과 내용(없으면 null → '(missing)').
+ *   home: 사용자 폴더(os.homedir()).
+ */
+export function diagnosticsText(header: readonly string[], dumps: readonly string[], logs: readonly { name: string; text: string | null }[], home: string): string {
+  const parts = [...header, '', '== crash dumps ==', ...dumps];
+  for (const l of logs) parts.push('', `== ${l.name} ==`, l.text === null ? '(missing)' : l.text.replace(/\n$/, ''));
+  return secretMask(homeMask(home)(`${parts.join('\n')}\n`));
 }
 
 /**

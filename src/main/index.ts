@@ -1,13 +1,14 @@
 // Electron main: 창 생성, IPC, 탭 세션 관리. 렌더러는 sandbox + contextIsolation, Node 접근은 preload API로만.
 
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, uptime } from 'node:os';
+import { writeFile } from 'node:fs/promises';
+import { homedir, release, uptime } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import type {
-  AccountDto, AgentsDto, AppearanceDto, ContentSearchResultDto, DetachedSessionDto, EditableSettings, HistoryDto, HistoryStopDto, LogoutResultDto, OpenLogsResultDto, OpenResult, PsmuxSessionDto, RunningDto, SaveSettingsResult, SettingsView,
+  AccountDto, AgentsDto, AppearanceDto, ContentSearchResultDto, DetachedSessionDto, EditableSettings, HistoryDto, ExportDiagnosticsResultDto, HistoryStopDto, LogoutResultDto, OpenLogsResultDto, OpenResult, PsmuxSessionDto, RunningDto, SaveSettingsResult, SettingsView,
   SetLanguageResultDto, TrashPreviewDto, TrashResultDto, UpdateStateDto, UsageDto,
 } from '../shared/api';
 import { AGENT_NAME_RE, AGENT_TEMPLATE, leadCommandFor, PLAIN_LEAD_COMMAND, resumeCommand } from '../shared/agents';
@@ -26,7 +27,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
+import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, errCode, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -1680,6 +1681,26 @@ function registerIpc(): void {
       log('warn', `log folder open failed: ${errMsg(e)}`);
     }
     return { ok: false, path: dir };
+  });
+  ipcMain.handle('app:exportDiagnostics', async (e: IpcMainInvokeEvent): Promise<ExportDiagnosticsResultDto> => {
+    try {
+      const w = BrowserWindow.fromWebContents(e.sender);
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+      const opts = { title: tr('dialog.exportDiagnostics'), defaultPath: `rich-psmux-diagnostics-${stamp}.txt`, filters: [{ name: tr('dialog.textFiles'), extensions: ['txt'] }] };
+      const r = await (w ? dialog.showSaveDialog(w, opts) : dialog.showSaveDialog(opts));
+      if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+      const logs = join(dataDir, 'logs');
+      const header = [`Rich psmux ${app.getVersion()}`, `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}`, `OS ${release()} ${process.arch}`, `exported ${new Date().toISOString()}`];
+      const tails: { name: string; text: string | null }[] = [];
+      for (const name of ['app.1.log', 'app.log']) tails.push({ name, text: await readTail(join(logs, name), DIAG_LOG_TAIL_BYTES) });
+      const text = diagnosticsText(header, listCrashDumps(join(dataDir, 'Crashpad', 'reports')), tails, homedir());
+      await writeFile(r.filePath, text, 'utf8');
+      log('info', `diagnostics exported (${Buffer.byteLength(text)} bytes)`);
+      return { ok: true, canceled: false };
+    } catch (err) {
+      log('warn', `diagnostics export failed: ${errCode(err)}`);
+      return { ok: false, canceled: false };
+    }
   });
   ipcMain.on('app:notify', (_e: IpcMainEvent, tabId: unknown, pane: unknown, title: unknown, body: unknown) => {
     if (tabOf(tabId) && isPane(pane) && isStr(title, 300) && isStr(body, 300)) showAgentNotice(tabId as string, pane, title, body);
