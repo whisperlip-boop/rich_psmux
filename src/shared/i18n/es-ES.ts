@@ -26,6 +26,7 @@ export const esES: Dict = {
   'open.runningElsewhere': 'Parece que esta conversación se está ejecutando en {where}. Ciérrala allí primero. Si ya lo has hecho, pulsa "Reanudar de todos modos".',
   'trash.moveFailed': 'No se pudo mover la conversación a la Papelera de reciclaje. Comprueba si el archivo está en uso.',
   'dialog.addDir': 'Seleccionar una carpeta para añadir al líder',
+  'launch.noAnswer.detail': 'Se ha cerrado esta nueva instancia. Espera a que responda la ventana de Rich psmux que ya está abierta y vuelve a intentarlo.',
   'action.trashPreview': 'comprobar si se puede eliminar',
   'agents.customLead': 'El líder usa un comando personalizado, así que no se puede comprobar su definición. Elige uno de la lista para comprobarlo.',
   'agents.leaderTrunc': 'Definición del líder ({name}.md): no se puede comprobar porque hay más de 200 definiciones.',
