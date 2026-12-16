@@ -323,6 +323,23 @@ describe('UsageTracker', () => {
     t.stop();
   });
 
+  it('같은 창의 더 낮은 statusline 값은 ↻ 값을 덮지 않고, 새 창 값은 받는다', async () => {
+    const f = join(dir(), 'usage.json');
+    const R = Date.now() + 3600_000;
+    const t = new UsageTracker(f, async (): Promise<FetchUsageResult> => ({ ok: true, data: { fiveHour: { pct: 42, resetsAt: R }, sevenDay: null, model: null } }));
+    await t.start();
+    await t.refresh();
+    await new Promise((r) => setTimeout(r, 5));
+    writeUsageAtomicSync(f, { v: 1, at: Date.now(), fiveHour: { pct: 40, resetsAt: R - 500 }, sevenDay: null });
+    await t.reload();
+    expect(t.get().fiveHour).toEqual({ pct: 42, resetsAt: R });
+    await new Promise((r) => setTimeout(r, 5));
+    writeUsageAtomicSync(f, { v: 1, at: Date.now(), fiveHour: { pct: 3, resetsAt: R + 5 * 3600_000 }, sevenDay: null });
+    await t.reload();
+    expect(t.get().fiveHour).toEqual({ pct: 3, resetsAt: R + 5 * 3600_000 });
+    t.stop();
+  });
+
   it('받은 시각이 미래면 지금으로 잘라 반영하고, 그 뒤 정상 기록도 받는다', async () => {
     const f = join(dir(), 'usage.json');
     const t = new UsageTracker(f, async () => ({ ok: false, error: 'x', reason: 'x' }));

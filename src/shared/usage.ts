@@ -40,6 +40,20 @@ export interface UsageDto {
   error: string | null;
 }
 
+/**
+ * usage.json에서 읽은 한도 값을 지금 값에 합친다. statusline은 세션이 캐시한 옛 값에 새 시각을 찍어 쓰므로,
+ * 같은 창(재설정 시각 60 s 이내 차이, 아직 지나지 않음)에서 더 낮은 값이면 지금 값을 지킨다. 그 밖(새 창·재설정 시각 모름·같거나 높음)은 next.
+ *
+ * Args:
+ *   cur: 지금 값.
+ *   next: 파일에서 읽은 값.
+ *   now: 지금 시각(epoch ms).
+ */
+export function mergeWindow(cur: UsageWindow | null, next: UsageWindow | null, now: number): UsageWindow | null {
+  const keep = cur?.resetsAt != null && next?.resetsAt != null && Math.abs(next.resetsAt - cur.resetsAt) <= 60_000 && cur.resetsAt > now && next.pct < cur.pct;
+  return keep ? cur : next;
+}
+
 /** 표시할 값이 하나도 없는지(rate_limits 데이터가 한 번도 없음 → 영역 숨김). */
 export function usageEmpty(d: UsageDto | null): boolean {
   return !d || (!d.fiveHour && !d.sevenDay && !d.model);

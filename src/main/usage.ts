@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import { msg, resolveMsg, type Msg } from '../shared/i18n';
-import { parseOauthUsage, parseUsageRecord, type OauthUsage, type UsageDto } from '../shared/usage';
+import { mergeWindow, parseOauthUsage, parseUsageRecord, type OauthUsage, type UsageDto } from '../shared/usage';
 import { claudeHomeDir } from './claudeHome';
 import { errMsg, log } from './logger';
 import { writeUsageAtomic } from './usageFile';
@@ -207,7 +207,8 @@ export class UsageTracker extends EventEmitter {
     if (at <= this.fileAt) return;
     this.fileAt = at;
     // 새 값이 들어오면 이전 ↻ 실패 안내는 지운다
-    this.state = { ...this.state, fiveHour: rec.fiveHour, sevenDay: rec.sevenDay, updatedAt: Math.max(this.state.updatedAt ?? 0, at), error: null };
+    const now = Date.now();
+    this.state = { ...this.state, fiveHour: mergeWindow(this.state.fiveHour, rec.fiveHour, now), sevenDay: mergeWindow(this.state.sevenDay, rec.sevenDay, now), updatedAt: Math.max(this.state.updatedAt ?? 0, at), error: null };
     this.errorMsg = null;
     this.emit('update', this.get());
   }
