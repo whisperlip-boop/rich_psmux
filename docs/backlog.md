@@ -29,6 +29,8 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   (the statusline writer does not merge; only the reader does).
 - **Lead pane width, known limits** (fixed in 1.1.4 by `reapplyNarrowed`, `src/main/psmux/sessionManager.ts`): a pane
   shrunk only in height is not restored (width only, because of the N-1 rows quirk).
+- **Lead pane width nudge, known limit**: if the restoring resize-window after the cols-1 nudge fails on the last
+  attempt, the window stays one column narrow until the card size changes.
 - **Teammate left in the lead's window** after break-pane gave up keeps its split share and never gets its card size.
 - **Lines printed while the lead pane was narrow** stay wrapped (Claude Code hard-wraps them); only new output is wide.
 - **Usage record with one window**: a record that holds only one window blanks the other row (as before 1.1.4).

@@ -803,6 +803,8 @@ export class TabSession extends EventEmitter {
       this.emitState();
     }
     if (list.some((x) => x.dead)) await this.cleanupDead(list, lead);
+    // 창을 같이 쓰는 칸은 크기 재적용 구간을 새로 센다(분리 전 목록 기준: 분리 뒤 목록에서는 보이지 않음)
+    for (const x of list) if (x.windowPanes > 1) this.paneOpFailures.delete(`size ${x.paneId}`);
     // 칸 = 창 1개. 리드 창을 나눠 생긴 팀원 칸은 자기 창으로 옮긴다
     const toBreak = panesToBreak(list, lead).filter((id) => this.canRetry(`break ${id}`));
     if (toBreak.length) {
@@ -942,10 +944,7 @@ export class TabSession extends EventEmitter {
   private async reapplyNarrowed(): Promise<void> {
     for (const p of [...this.panes.values()]) {
       const op = `size ${p.paneId}`;
-      if (p.windowPanes > 1) {
-        this.paneOpFailures.delete(op); // 새 구간: 혼자 남은 뒤 다시 센다
-        continue;
-      }
+      if (p.windowPanes > 1) continue; // 구간 초기화는 refreshOnce가 분리 전 목록으로 한다
       const want = this.desired.get(p.paneId);
       if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
       let got = await this.applySize(p.paneId);
