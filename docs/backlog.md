@@ -27,6 +27,10 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   window (`mergeWindow`, `src/shared/usage.ts:53`; cause in `docs/resume/rca-usage_2026-12-16_10-40-57.md`).
 - **Usage after a restart, known limit**: until the startup refresh succeeds, a stale statusline value can still show
   (the statusline writer does not merge; only the reader does).
+- **Lead pane width, known limits** (fixed in 1.1.4 by `reapplyNarrowed`, `src/main/psmux/sessionManager.ts`): a pane
+  shrunk only in height is not restored (width only, because of the N-1 rows quirk).
+- **Teammate left in the lead's window** after break-pane gave up keeps its split share and never gets its card size.
+- **Lines printed while the lead pane was narrow** stay wrapped (Claude Code hard-wraps them); only new output is wide.
 - **Usage record with one window**: a record that holds only one window blanks the other row (as before 1.1.4).
 - **Wording review** (R8, done in 1.1.4): fil, es-419, ml, gu.
 - **Diagnostics export** (R12, done in 1.1.4): About > Logs > Export Diagnostics (`app:exportDiagnostics`,
