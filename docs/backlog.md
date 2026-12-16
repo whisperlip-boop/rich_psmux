@@ -32,4 +32,7 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
   would tell these apart.
 - **Log mask, known limit**: the URL-encoded form of the profile path (`C:%5CUsers%5C<name>`) is not masked
   (`src/main/logger.ts` homeMask).
-- **Not verified**: a native menu or file dialog held open over 8 s may log a false "main thread blocked" line.
+- **False "main thread blocked" lines (R9, checked in code)**: no dialog the app opens can cause one: every dialog in
+  `src/main` is the async Promise form (no `*Sync` dialog), and there is no `Menu.popup`, tray or app menu (the window
+  menu is removed). The hang watch writes its first line about 4-6 s after the heartbeat stops (`hangStep`), not 8 s.
+  Still not verified on a live app: the system menu (Alt+Space), right-click on the title bar, a held title-bar press.
