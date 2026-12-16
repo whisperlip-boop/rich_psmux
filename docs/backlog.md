@@ -27,4 +27,9 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
 - **Wording review**: fil, es-419, ml, gu.
 - **Log mask, known limit**: a projects folder name built from the 8.3 short path (e.g. `C--Users-SOMEON-1-proj`) is not
   masked (`src/main/logger.ts:29` matches only the encoded long name).
+- **No-answer notice, false positive**: the notice also shows when the running instance is still starting (no window
+  yet, so no ack) or takes more than 8 s to exit (`src/main/index.ts:2072`). A "busy" ack from the running instance
+  would tell these apart.
+- **Diagnostics tail, broken first character**: when the 5 MiB window holds no newline, `readTail`
+  (`src/main/diag.ts:190`) keeps the cut first character, which can decode as U+FFFD.
 - **Not verified**: a native menu or file dialog held open over 8 s may log a false "main thread blocked" line.
