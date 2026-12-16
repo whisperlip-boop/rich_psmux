@@ -2141,6 +2141,8 @@ const autoTabs = new Set<string>();
 /** 업데이트 실행 중 종료: 현재 단계 프로세스를 끝내는 처리를 한 번만 한다. */
 let updateQuitHandled = false;
 app.on('before-quit', (e) => {
+  // 잠금을 못 얻은 실행은 아무것도 시작하지 않았다. 정리(특히 uiStore.flush)를 하면 실행 중인 앱의 화면 상태를 옛 값으로 덮어쓴다
+  if (lockResult !== 'locked') return;
   if (updates.running && !updateQuitHandled) {
     // 숨은 winget·claude 자식 프로세스를 남기지 않게 중지와 같은 방식으로 끝낸 뒤(최대 수 초) 다시 종료
     updateQuitHandled = true;
