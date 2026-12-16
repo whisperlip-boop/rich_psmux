@@ -33,6 +33,13 @@ describe('argvSummary', () => {
     expect(argvSummary(['--dir=C:\\Users\\someone\\a;c:\\users\\SOMEONE\\b'], home)).toBe(JSON.stringify(['--dir=%USERPROFILE%\\a;%USERPROFILE%\\b']));
     expect(argvSummary(['C:\\Users\\a.b\\x', 'C:\\Users\\aXb'], 'C:\\Users\\a.b')).toBe(JSON.stringify(['%USERPROFILE%\\x', 'C:\\Users\\aXb']));
   });
+
+  it('also hides the forward-slash and 8.3 short-name forms of the user folder', () => {
+    const home = 'C:\\Users\\someone.else';
+    expect(argvSummary(['C:/Users/someone.else/a', 'c:\\users//SOMEON~1\\b', '--x=C:/Users/SOMEON~12/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1'], home))
+      .toBe(JSON.stringify(['%USERPROFILE%/a', '%USERPROFILE%\\b', '--x=%USERPROFILE%/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1']));
+    expect(argvSummary(['/home/me/x', 'me'], '/home/me/')).toBe(JSON.stringify(['%USERPROFILE%/x', 'me']));
+  });
 });
 
 describe('memSummary / metricsSummary', () => {
