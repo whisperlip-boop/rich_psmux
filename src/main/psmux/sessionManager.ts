@@ -22,7 +22,7 @@ import { hasSession, psmuxCli } from './cli';
 import { cleanEnv, probeDir, unreachableMsg } from './env';
 import { ensureExecShim, envPath, sessionPath } from './execShim';
 import { OutputBatcher } from './outputBatcher';
-import { clampSize, diffPanes, LIST_PANES_FORMAT, multilineModeFor, panesToBreak, parseListPanes, shellMatches, shellOptionPath, type PaneInfo } from './panes';
+import { clampSize, diffPanes, LIST_PANES_FORMAT, multilineModeFor, needsReapply, panesToBreak, parseListPanes, shellMatches, shellOptionPath, type PaneInfo } from './panes';
 import { makeSessionName } from './sessionName';
 
 /** 탭 연결 상태. */
@@ -837,8 +837,6 @@ export class TabSession extends EventEmitter {
       log('info', `[${this.session}] pane added ${p.paneId} ${p.windowId} ${p.width}x${p.height}`);
       // 기존 세션에 붙은 직후 처음 본 칸은 방금 생긴 칸이 아니다
       if (this.listedOnce || !this.opts.attachName) this.paneAddedAt.set(p.paneId, Date.now());
-      const want = this.desired.get(p.paneId) ?? this.desired.get(this.leadPaneId ?? '') ?? null;
-      if (want && (want.cols !== p.width || want.rows !== p.height)) void this.applySize(p.paneId);
       caps.push(this.resync(p.paneId));
     }
     // 기동 시간 진단: 기존 세션에 붙은 뒤 첫 칸 캡처에 걸린 시간(세션당 1줄)
@@ -852,6 +850,8 @@ export class TabSession extends EventEmitter {
       this.relabel();
       this.emitState();
     }
+    // 'size' 알림 뒤에 둬야 렌더러가 마지막에 받는 크기가 다시 적용한 크기가 된다
+    await this.reapplyNarrowed();
     // 세션 파일 읽기(재시도 120 ms 포함)가 새 칸 캡처를 늦추지 않게 마지막에
     await this.trackLeadExit();
   }
@@ -928,13 +928,43 @@ export class TabSession extends EventEmitter {
   async resizePane(pane: string, cols: number, rows: number): Promise<void> {
     assertSafeToken(pane);
     this.desired.set(pane, clampSize(cols, rows));
+    this.paneOpFailures.delete(`size ${pane}`); // 새 카드 크기는 다시 적용 시도 횟수를 새로 센다
     await this.applySize(pane);
+  }
+
+  /**
+   * 창에 혼자 남았는데 폭이 카드가 원한 폭과 다른 칸에 크기를 다시 적용한다(팀원이 리드 창을 나눴다가 떠난 뒤 등).
+   * 목록의 폭이 원한 폭과 다를 때만 실행되므로 성공하면 멈추고, psmux가 그 폭을 주지 않으면 칸당 MAX_PANE_OP_ATTEMPTS번에서 멈춘다.
+   */
+  private async reapplyNarrowed(): Promise<void> {
+    for (const p of [...this.panes.values()]) {
+      const want = this.desired.get(p.paneId);
+      const op = `size ${p.paneId}`;
+      if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
+      log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId}: ${p.width}x${p.height} -> ${want.cols}x${want.rows}`);
+      await this.applySize(p.paneId);
+      const got = this.panes.get(p.paneId);
+      if (!got || got.width === want.cols) {
+        this.paneOpFailures.delete(op);
+        continue;
+      }
+      const n = (this.paneOpFailures.get(op) ?? 0) + 1;
+      this.paneOpFailures.set(op, n);
+      if (n >= MAX_PANE_OP_ATTEMPTS) log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId}: giving up after ${n} attempts (${got.width} cols, want ${want.cols})`);
+    }
   }
 
   private async applySize(pane: string): Promise<void> {
     const want = this.desired.get(pane);
     const info = this.panes.get(pane);
     if (!want || !info) return;
+    // 리드 창을 같이 쓰는 팀원 칸(창 분리 전·분리 실패)이 창 크기를 바꾸면 리드 칸까지 카드 폭으로 줄어든다. 분리 뒤 reapplyNarrowed가 적용
+    const lead = this.leadPaneId ?? [...this.panes.keys()][0];
+    if (info.windowPanes > 1 && pane !== lead) {
+      log('info', `[${this.session}] resize ${pane} skipped: ${info.windowId} has ${info.windowPanes} panes`);
+      this.emit('size', pane, info.width, info.height);
+      return;
+    }
     this.quietUntil.set(pane, Date.now() + QUIET_AFTER_RESIZE_MS);
     const r = await this.cmd(`resize-window -t ${info.windowId} -x ${want.cols} -y ${want.rows}`);
     if (!r.ok) log('warn', `[${this.session}] resize ${pane} failed: ${r.lines.join(' ')}`);

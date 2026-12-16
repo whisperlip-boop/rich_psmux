@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandQueue } from '../../src/main/controlMode/client';
-import { clampSize, diffPanes, panesToBreak, parseListPanes, type PaneInfo } from '../../src/main/psmux/panes';
+import { clampSize, diffPanes, needsReapply, panesToBreak, parseListPanes, type PaneInfo } from '../../src/main/psmux/panes';
 import { isAppSessionName, makeSessionName } from '../../src/main/psmux/sessionName';
 
 describe('parseListPanes', () => {
@@ -28,6 +28,19 @@ describe('panesToBreak', () => {
   it('breaks non-lead panes sharing a window', () => {
     const ps = parseListPanes(['%1 @1 200 50 0 2 claude', '%5 @1 100 50 0 2 claude', '%6 @2 80 24 0 1 claude', '%7 @1 1 1 1 2 shell']);
     expect(panesToBreak(ps, '%1')).toEqual(['%5']);
+  });
+});
+
+describe('needsReapply', () => {
+  const p = (w: number, h = 40, windowPanes = 1, dead = false): PaneInfo => ({ paneId: '%1', windowId: '@1', width: w, height: h, dead, windowPanes, command: 'claude' });
+  const want = { cols: 120, rows: 40 };
+  it('re-applies only a live pane alone in its window whose width differs', () => {
+    expect(needsReapply(p(40), want)).toBe(true); // 혼자, 좁음
+    expect(needsReapply(p(120), want)).toBe(false); // 혼자, 원한 폭
+    expect(needsReapply(p(40, 40, 2), want)).toBe(false); // 창을 같이 씀
+    expect(needsReapply(p(40), undefined)).toBe(false); // 카드가 크기를 보낸 적 없음
+    expect(needsReapply(p(120, 39), want)).toBe(false); // 행만 다름(N-1 행)
+    expect(needsReapply(p(40, 40, 1, true), want)).toBe(false); // dead
   });
 });
 

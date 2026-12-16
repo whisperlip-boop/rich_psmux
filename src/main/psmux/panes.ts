@@ -67,6 +67,14 @@ export function panesToBreak(panes: PaneInfo[], leadPaneId: string | null): stri
   return panes.filter((p) => !p.dead && p.windowPanes > 1 && p.paneId !== leadPaneId).map((p) => p.paneId);
 }
 
+/**
+ * 카드가 원한 크기를 다시 적용해야 하는 칸: 살아 있고 창에 혼자인데 폭이 원한 폭과 다른 칸
+ * (팀원이 같은 창을 쓰는 동안 좁아진 리드 칸은 혼자 남아도 다시 넓어지지 않는다). 행은 N-1 차이가 정상이라 폭만 본다.
+ */
+export function needsReapply(p: PaneInfo, want: { cols: number; rows: number } | undefined): boolean {
+  return !!want && !p.dead && p.windowPanes === 1 && p.width !== want.cols;
+}
+
 /** 카드 크기 → 칸 크기 제한(너무 작으면 Claude Code 화면이 깨짐). */
 export function clampSize(cols: number, rows: number): { cols: number; rows: number } {
   const c = Number.isFinite(cols) ? Math.floor(cols) : 80;
