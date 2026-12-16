@@ -365,7 +365,10 @@ describe('diagnostics export', () => {
   });
 
   it('secretMask stays linear on long runs of words joined by - or . (no quadratic backtracking)', () => {
-    for (const run of ['a-'.repeat(100_000), 'a.'.repeat(100_000), 'eyJ-'.repeat(50_000), 'a_'.repeat(100_000), 'passwor'.repeat(300_000)]) {
+    // 약 4 MiB: 예전 키 규칙(시작점마다 40자 되짚기)이면 1 s를 넘는 크기, 고친 뒤에는 수십 ms
+    const MB4 = 4 * 1024 * 1024;
+    for (const unit of ['a', 'passwor', 'a_', 'token', 'a-', 'a.', 'eyJ-']) {
+      const run = unit.repeat(Math.ceil(MB4 / unit.length));
       const t0 = performance.now();
       expect(secretMask(run)).toBe(run);
       expect(performance.now() - t0).toBeLessThan(500);
