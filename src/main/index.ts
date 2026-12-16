@@ -78,6 +78,8 @@ if (devUserDataWarn) log('warn', devUserDataWarn);
 /** 단일 실행 잠금을 못 얻었을 때 다시 시도하는 간격(ms)과 최대 대기(ms). */
 const LOCK_RETRY_MS = 500;
 const LOCK_WAIT_MS = 8000;
+/** main 멈춤 감시의 심장박동 간격(ms). 워커가 1 s마다 보므로 그보다 짧게. */
+const HANG_BEAT_MS = 500;
 // 설정·화면 상태·애드온을 읽기 전에 잠금부터 잡는다(기다린 끝에 얻으면 이전 실행이 끝난 뒤의 상태를 읽는다)
 const gotLock = acquireSingleInstanceLock();
 /** app ready 시각(기동 시간 진단 로그의 기준). */
@@ -1961,7 +1963,7 @@ async function runAuto(): Promise<void> {
 /**
  * 기동 직후 LAG_PROBE_MS 동안 main 이벤트 루프 멈춤을 잰다. 타이머가 LAG_WARN_MS 넘게 늦으면 경고 1줄, 끝나면 요약 1줄.
  * 그 뒤에는 LAG_IDLE_TICK_MS 간격으로 계속 재고, LAG_REPORT_MS 넘는 멈춤은 메모리·프로세스 요약과 함께 경고(LAG_REPORT_GAP_MS에 최대 1줄).
- * 시스템 절전 중의 시간은 멈춤으로 세지 않는다. 매 틱이 main 밖 멈춤 감시(startHangWatch)의 심장박동이다(멈춘 채 강제 종료돼도 기록이 남게).
+ * 시스템 절전 중의 시간은 멈춤으로 세지 않는다. main 밖 멈춤 감시(startHangWatch)는 이보다 먼저, 잠금을 얻을 때 따로 시작한다.
  * 창 "응답 없음"이 main 스레드 멈춤(동기 작업·프로세스 생성)인지 단순 대기인지 로그로 구분하려는 진단.
  */
 function startLagProbe(): void {
@@ -1972,14 +1974,12 @@ function startLagProbe(): void {
   let reportedAt = 0;
   let tick = LAG_TICK_MS;
   let asleep = false;
-  const beat = startHangWatch();
   powerMonitor.on('suspend', () => (asleep = true));
   powerMonitor.on('resume', () => {
     asleep = false;
     last = Date.now();
   });
   const probe = (): void => {
-    beat();
     const now = Date.now();
     const lag = now - last - tick;
     last = now;
@@ -2055,6 +2055,8 @@ app.on('second-instance', (_e, argv, cwd, data) => {
 if (!gotLock) {
   app.quit();
 } else {
+  // main 멈춤 감시는 ready를 기다리지 않고 잠금을 얻은 즉시(기동 중 멈춤도 기록). 실패는 startHangWatch가 기록만 하고 기동을 막지 않는다
+  setInterval(startHangWatch(), HANG_BEAT_MS).unref();
   // 이전 실행들이 남긴 확인 파일 정리(창이 뜨기 전이라 아직 이 앱이 쓴 확인은 없다)
   clearLockAcks(dataDir);
   // 네이티브 크래시 덤프는 <앱 데이터>/Crashpad에만 남긴다(업로드·전송 없음: submitURL 없음, uploadToServer false).
