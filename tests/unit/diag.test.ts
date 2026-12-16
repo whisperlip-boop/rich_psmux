@@ -437,12 +437,17 @@ describe('diagnostics export', () => {
       `[cc s] drift detail: block end 3 lines ["pane secret text", "x"]; queue 1 head=send-keys -t %3 -l 'typed words' #5`,
       `[cc s] closed: stalled: no response for 15000ms (head: send-keys -t %3 -l 'typed words')`,
       'ordinary line stays',
+      // 1.1.4 형태: 명령 이름뿐이라 그대로
+      '[cc s] disconnected: stalled: no response for 15000ms (head: list-panes)',
+      '[cc s] drift detail: block end 2 lines (lengths 17, 6); queue 2 head=display-message #4',
     ].join('\n');
     const out = diagnosticsText([], [], [{ name: 'app.log', text: log }], '');
     expect(out).not.toContain('typed words');
     expect(out).not.toContain('pane secret text');
     expect(out).toContain('[cc s] drift detail: block end 3 lines [<omitted>\n');
-    expect(out).toContain('(head: <omitted>\nordinary line stays\n');
+    expect(out).toContain('(head: send-keys <omitted>\nordinary line stays\n');
+    expect(out).toContain('(head: list-panes)\n');
+    expect(out).toContain('queue 2 head=display-message #4\n');
   });
 
   it('readTail returns null for a missing file, the whole file when small, and at most maxBytes cut at a newline', async () => {

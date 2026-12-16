@@ -249,8 +249,11 @@ const APP_CRED_REASON = /(?:file not found|no usable access token|token expired|
 export function diagnosticsText(header: readonly string[], dumps: readonly string[], logs: readonly { name: string; text: string | null }[], home: string): string {
   const parts = [...header, '', '== crash dumps ==', ...dumps];
   for (const l of logs) parts.push('', `== ${l.name} ==`, l.text === null ? '(missing)' : l.text.replace(/\n$/, ''));
-  // 1.1.3 이하 control mode 줄은 큐 머리 명령(입력한 글자)·응답 블록 본문(칸 내용)을 담았다: 그 자리부터 줄 끝까지 뺀다
-  const text = parts.join('\n').replace(/( lines \[| head=|\(head: )[^\n]*/g, '$1<omitted>');
+  // 1.1.3 이하 control mode 줄은 큐 머리 명령의 인자(입력한 글자)·응답 블록 본문(칸 내용)을 담았다: 그 자리부터 줄 끝까지 뺀다.
+  // 명령 이름은 남기고, 1.1.4 형태(`(head: list-panes)`, `head=send-keys #5`)는 인자가 없어 그대로 둔다
+  const text = parts.join('\n')
+    .replace(/( lines \[)[^\n]*/g, '$1<omitted>')
+    .replace(/( head=|\(head: )([A-Za-z-]+) (?!#[\w-]*(?:\n|$))[^\n]*/g, '$1$2 <omitted>');
   return secretMask(homeMask(home)(`${text}\n`));
 }
 
