@@ -22,7 +22,7 @@ import { hasSession, psmuxCli } from './cli';
 import { cleanEnv, probeDir, unreachableMsg } from './env';
 import { ensureExecShim, envPath, sessionPath } from './execShim';
 import { OutputBatcher } from './outputBatcher';
-import { clampSize, diffPanes, LIST_PANES_FORMAT, multilineModeFor, needsReapply, panesToBreak, parseListPanes, shellMatches, shellOptionPath, type PaneInfo } from './panes';
+import { clampSize, diffPanes, LIST_PANES_FORMAT, multilineModeFor, needsReapply, panesToBreak, parseListPanes, sharesWindowAsGuest, shellMatches, shellOptionPath, type PaneInfo } from './panes';
 import { makeSessionName } from './sessionName';
 
 /** 탭 연결 상태. */
@@ -825,6 +825,8 @@ export class TabSession extends EventEmitter {
       this.quietUntil.delete(id);
       this.lastArrival.delete(id);
       this.deadRetryAt.delete(id);
+      this.paneOpFailures.delete(`size ${id}`);
+      this.paneOpFailures.delete(`break ${id}`);
       this.working.delete(id);
       delete this.hook.waiting[id];
       delete this.hook.done[id];
@@ -934,36 +936,47 @@ export class TabSession extends EventEmitter {
 
   /**
    * 창에 혼자 남았는데 폭이 카드가 원한 폭과 다른 칸에 크기를 다시 적용한다(팀원이 리드 창을 나눴다가 떠난 뒤 등).
-   * 목록의 폭이 원한 폭과 다를 때만 실행되므로 성공하면 멈추고, psmux가 그 폭을 주지 않으면 칸당 MAX_PANE_OP_ATTEMPTS번에서 멈춘다.
+   * 구간(카드 크기 변경 또는 창을 같이 쓰는 칸으로 보인 뒤부터)마다 성공 여부와 관계없이 최대 MAX_PANE_OP_ATTEMPTS번:
+   * 다시 적용할 때마다 무언가 칸을 또 좁히더라도 2초마다 끝없이 반복하지 않는다.
    */
   private async reapplyNarrowed(): Promise<void> {
     for (const p of [...this.panes.values()]) {
-      const want = this.desired.get(p.paneId);
       const op = `size ${p.paneId}`;
-      if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
-      log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId}: ${p.width}x${p.height} -> ${want.cols}x${want.rows}`);
-      await this.applySize(p.paneId);
-      const got = this.panes.get(p.paneId);
-      if (!got || got.width === want.cols) {
-        this.paneOpFailures.delete(op);
+      if (p.windowPanes > 1) {
+        this.paneOpFailures.delete(op); // 새 구간: 혼자 남은 뒤 다시 센다
         continue;
       }
+      const want = this.desired.get(p.paneId);
+      if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
+      let got = await this.applySize(p.paneId);
+      let step = 'resize-window';
+      // psmux가 혼자 남은 칸을 창 폭으로 넓히지 않고 같은 크기 resize-window를 무시할 때 대비: 한 열 줄였다 되돌린다
+      // (resize-pane -x는 psmux에서 동작하지 않음, README 실측 표)
+      if (got && got.width !== want.cols && this.desired.get(p.paneId) === want) {
+        await this.cmd(`resize-window -t ${got.windowId} -x ${want.cols - 1} -y ${want.rows}`);
+        got = await this.applySize(p.paneId);
+        step = 'resize-window nudge';
+      }
+      // 크기 응답이 없었거나(연결 끊김·시간 초과) 그 사이 카드 크기가 바뀌었으면 시도로 세지 않는다
+      if (!got || this.desired.get(p.paneId) !== want) continue;
       const n = (this.paneOpFailures.get(op) ?? 0) + 1;
       this.paneOpFailures.set(op, n);
-      if (n >= MAX_PANE_OP_ATTEMPTS) log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId}: giving up after ${n} attempts (${got.width} cols, want ${want.cols})`);
+      const fixed = got.width === want.cols;
+      const end = n >= MAX_PANE_OP_ATTEMPTS ? (fixed ? ', limit reached' : ', giving up') : '';
+      log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId} (${n}/${MAX_PANE_OP_ATTEMPTS}): ${p.width}x${p.height} want ${want.cols}x${want.rows}, ${fixed ? `fixed by ${step}` : `still ${got.width}x${got.height}`}${end}`);
     }
   }
 
-  private async applySize(pane: string): Promise<void> {
+  /** 카드가 원한 크기를 칸의 창에 적용한다. 실제 크기를 읽어 왔으면 그 크기의 칸 정보, 아니면 undefined. */
+  private async applySize(pane: string): Promise<PaneInfo | undefined> {
     const want = this.desired.get(pane);
     const info = this.panes.get(pane);
-    if (!want || !info) return;
+    if (!want || !info) return undefined;
     // 리드 창을 같이 쓰는 팀원 칸(창 분리 전·분리 실패)이 창 크기를 바꾸면 리드 칸까지 카드 폭으로 줄어든다. 분리 뒤 reapplyNarrowed가 적용
-    const lead = this.leadPaneId ?? [...this.panes.keys()][0];
-    if (info.windowPanes > 1 && pane !== lead) {
+    if (sharesWindowAsGuest(info, this.leadPaneId ?? [...this.panes.keys()][0] ?? null)) {
       log('info', `[${this.session}] resize ${pane} skipped: ${info.windowId} has ${info.windowPanes} panes`);
       this.emit('size', pane, info.width, info.height);
-      return;
+      return undefined;
     }
     this.quietUntil.set(pane, Date.now() + QUIET_AFTER_RESIZE_MS);
     const r = await this.cmd(`resize-window -t ${info.windowId} -x ${want.cols} -y ${want.rows}`);
@@ -973,10 +986,13 @@ export class TabSession extends EventEmitter {
     // await 사이에 칸이 사라졌으면(refresh가 제거) 되살리지 않는다
     const cur = this.panes.get(pane);
     if (actual && cur) {
-      this.panes.set(pane, { ...cur, width: actual.width, height: actual.height });
+      const next = { ...cur, width: actual.width, height: actual.height };
+      this.panes.set(pane, next);
       if (actual.width !== want.cols || actual.height !== want.rows) log('info', `[${this.session}] ${pane} size wanted ${want.cols}x${want.rows} got ${actual.width}x${actual.height}`);
       this.emit('size', pane, actual.width, actual.height);
+      return next;
     }
+    return undefined;
   }
 
   /** 입력창 텍스트 전송(한 줄/여러 줄). 빈 입력은 보내지 않는다. 종료 처리 중에는 받지 않는다. */

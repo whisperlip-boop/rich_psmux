@@ -62,9 +62,17 @@ export function diffPanes(prev: Map<string, PaneInfo>, next: PaneInfo[]): PaneDi
   return { added, removed, changed };
 }
 
+/**
+ * 다른 칸과 창을 같이 쓰는 리드 아닌 칸(창 분리 대상). 이 칸이 resize-window를 하면 리드 칸까지 카드 폭으로 줄어든다.
+ * leadPaneId가 null이면 창을 같이 쓰는 칸은 모두 해당된다.
+ */
+export function sharesWindowAsGuest(p: PaneInfo, leadPaneId: string | null): boolean {
+  return p.windowPanes > 1 && p.paneId !== leadPaneId;
+}
+
 /** 창 분리(break-pane)가 필요한 칸: 살아 있고 다른 칸과 창을 같이 쓰는 칸 중 리드가 아닌 것. */
 export function panesToBreak(panes: PaneInfo[], leadPaneId: string | null): string[] {
-  return panes.filter((p) => !p.dead && p.windowPanes > 1 && p.paneId !== leadPaneId).map((p) => p.paneId);
+  return panes.filter((p) => !p.dead && sharesWindowAsGuest(p, leadPaneId)).map((p) => p.paneId);
 }
 
 /**

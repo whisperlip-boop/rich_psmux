@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandQueue } from '../../src/main/controlMode/client';
-import { clampSize, diffPanes, needsReapply, panesToBreak, parseListPanes, type PaneInfo } from '../../src/main/psmux/panes';
+import { clampSize, diffPanes, needsReapply, panesToBreak, parseListPanes, sharesWindowAsGuest, type PaneInfo } from '../../src/main/psmux/panes';
 import { isAppSessionName, makeSessionName } from '../../src/main/psmux/sessionName';
 
 describe('parseListPanes', () => {
@@ -28,6 +28,17 @@ describe('panesToBreak', () => {
   it('breaks non-lead panes sharing a window', () => {
     const ps = parseListPanes(['%1 @1 200 50 0 2 claude', '%5 @1 100 50 0 2 claude', '%6 @2 80 24 0 1 claude', '%7 @1 1 1 1 2 shell']);
     expect(panesToBreak(ps, '%1')).toEqual(['%5']);
+  });
+});
+
+describe('sharesWindowAsGuest', () => {
+  it('blocks resize-window only for a non-lead pane in a shared window', () => {
+    const [lead, mate, alone] = parseListPanes(['%1 @1 100 50 0 2 claude', '%5 @1 40 50 0 2 claude', '%6 @2 40 24 0 1 claude']);
+    expect(sharesWindowAsGuest(lead, '%1')).toBe(false); // 리드는 공유 창이어도 창 크기를 바꾼다
+    expect(sharesWindowAsGuest(mate, '%1')).toBe(true);
+    expect(sharesWindowAsGuest(alone, '%1')).toBe(false);
+    expect(sharesWindowAsGuest(lead, null)).toBe(true); // 리드 미확정: 공유 창의 칸은 모두 손님
+    expect(sharesWindowAsGuest(alone, null)).toBe(false);
   });
 });
 
