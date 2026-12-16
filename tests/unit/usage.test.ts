@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { autoRefreshUsage, fetchOauthUsage, UsageTracker, type FetchUsageResult } from '../../src/main/usage';
 import { writeUsageAtomic, writeUsageAtomicSync } from '../../src/main/usageFile';
 import { formatAgo, pctText, usageLevel, usageWarn } from '../../src/renderer/components/UsageArea';
-import { parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type UsageRecord } from '../../src/shared/usage';
+import { mergeWindow, parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type UsageRecord } from '../../src/shared/usage';
 
 const logs = vi.hoisted(() => [] as string[]);
 vi.mock('../../src/main/logger', () => ({ log: (_l: string, m: string) => { logs.push(m); }, errMsg: (e: unknown) => String(e) }));
@@ -338,6 +338,15 @@ describe('UsageTracker', () => {
     await t.reload();
     expect(t.get().fiveHour).toEqual({ pct: 3, resetsAt: R + 5 * 3600_000 });
     t.stop();
+  });
+
+  it('mergeWindow: 지금 창이 살아 있으면 이미 지난 창의 값은 받지 않는다(지금 창이 지났으면 받는다)', () => {
+    const now = 1_000_000_000_000;
+    const R2 = now + 3600_000;
+    const old = { pct: 80, resetsAt: R2 - 5 * 3600_000 };
+    expect(mergeWindow({ pct: 3, resetsAt: R2 }, old, now)).toEqual({ pct: 3, resetsAt: R2 });
+    expect(mergeWindow({ pct: 3, resetsAt: now - 1 }, old, now)).toBe(old);
+    expect(mergeWindow({ pct: 3, resetsAt: R2 }, { pct: 80, resetsAt: null }, now)).toEqual({ pct: 80, resetsAt: null });
   });
 
   it('받은 시각이 미래면 지금으로 잘라 반영하고, 그 뒤 정상 기록도 받는다', async () => {
