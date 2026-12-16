@@ -40,6 +40,9 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   would tell these apart.
 - **Diagnostics secret mask, known limit**: a quoted value with spaces (`password: "two words"`) is redacted only up
   to the first space (`secretMask`, `src/main/diag.ts:206`).
+- **Export and log masks, accepted edges** (gate3 final review): the export's head-line cut keeps made-up shapes the
+  old logs never had (`head=send-keys #abc`, a tab after the name, `_` or a digit in the name); `PWD=` lines are
+  redacted as `pwd`; a `#` in the home folder name is not covered in its file-URL form.
 - **Old app.log fragments**: app.log files written by 1.1.3 and older still hold typed-text and pane-content
   fragments from control-mode lines (`head=`, `(head: `, `lines [`). The diagnostics export strips them; the log
   files themselves are not rewritten.

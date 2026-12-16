@@ -151,7 +151,7 @@ Changes:
 - `diag.ts`: `lockNoAnswer(retried: boolean, ackTrusted: boolean, acked: boolean): boolean` =
   `retried && ackTrusted && !acked` (called only when the lock was not obtained).
 - `index.ts` `acquireSingleInstanceLock` (:2017): returns `'locked' | 'refused' | 'noAnswer'`; the existing quit log
-  line says `it answered` / `gave up` / `no answer, notice shown`. Callers: `gotLock` (:82) and the branch (:2055).
+  line says `it answered` / `gave up` / `no answer, showing a notice before quitting`. Callers: `gotLock` (:82) and the branch (:2055).
 - `index.ts` :2055: `'refused'` → `app.quit()` as today; `'noAnswer'` → `app.whenReady()` → `dialog.showMessageBox({
   type: 'warning', title: 'Rich psmux', message: tr('launch.noAnswer'), detail: tr('launch.noAnswer.detail'),
   buttons: [tr('common.close')], noLink: true })`, `.catch` logs, `.finally(() => app.quit())`.
