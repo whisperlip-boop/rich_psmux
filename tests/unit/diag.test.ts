@@ -355,6 +355,14 @@ describe('diagnostics export', () => {
     expect(secretMask('ghp_short and ghp_')).toBe('ghp_short and ghp_');
   });
 
+  it('secretMask stays linear on long runs of words joined by - or . (no quadratic backtracking)', () => {
+    for (const run of ['a-'.repeat(100_000), 'a.'.repeat(100_000), 'eyJ-'.repeat(50_000), 'a_'.repeat(100_000)]) {
+      const t0 = performance.now();
+      expect(secretMask(run)).toBe(run);
+      expect(performance.now() - t0).toBeLessThan(500);
+    }
+  });
+
   it('secretMask covers escaped-JSON keys, api-key, URL passwords and AWS key ids; prose "bearer" stays', () => {
     const aws = `${'AKIA'}${'Q'.repeat(16)}`;
     const out = secretMask([
