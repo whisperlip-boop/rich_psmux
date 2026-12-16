@@ -364,6 +364,22 @@ describe('diagnostics export', () => {
     expect(out).toContain('tokens: 5\ninput_tokens=12\nsecretary: bob');
   });
 
+  it('secretMask covers pwd, passphrase, *_key forms and digit suffixes; keeps the app\'s own credentials reason lines', () => {
+    const out = secretMask([
+      'pwd=pw1', 'passphrase: pp2', 'AWS_SECRET_ACCESS_KEY=sak3', 'secret_key=sk4', 'secret-key: sk5', 'aws_access_key=ak6',
+      'api_key_2=ak7', 'apikey3: ak8', 'token2=tk9', 'private-key=pk10',
+    ].join('\n'));
+    for (const s of ['pw1', 'pp2', 'sak3', 'sk4', 'sk5', 'ak6', 'ak7', 'ak8', 'tk9', 'pk10']) expect(out).not.toContain(s);
+    expect(out).toContain('AWS_SECRET_ACCESS_KEY=<redacted>');
+    const keep = [
+      'usage refresh failed: credentials: file not found', 'credentials: no usable access token',
+      'credentials: token expired (not refreshed by design)', 'credentials: unreadable (EACCES)',
+      'tokens: 5', 'input_tokens=12', 'secretary: bob',
+    ].join('\n');
+    expect(secretMask(keep)).toBe(keep);
+    expect(secretMask('credentials: hunter2')).toBe('credentials: <redacted>');
+  });
+
   it('secretMask stays linear on long runs of words joined by - or . (no quadratic backtracking)', () => {
     // 약 4 MiB: 예전 키 규칙(시작점마다 40자 되짚기)이면 1 s를 넘는 크기, 고친 뒤에는 수십 ms
     const MB4 = 4 * 1024 * 1024;

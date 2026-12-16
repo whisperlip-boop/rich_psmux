@@ -30,6 +30,8 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
 - **No-answer notice, false positive**: the notice also shows when the running instance is still starting (no window
   yet, so no ack) or takes more than 8 s to exit (`src/main/index.ts:2072`). A "busy" ack from the running instance
   would tell these apart.
+- **Diagnostics secret mask, known limit**: a quoted value with spaces (`password: "two words"`) is redacted only up
+  to the first space (`src/main/diag.ts` secretMask).
 - **Old app.log fragments**: app.log files written by 1.1.3 and older still hold typed-text and pane-content
   fragments from control-mode lines (`head=`, `(head: `, `lines [`). The diagnostics export strips them; the log
   files themselves are not rewritten.

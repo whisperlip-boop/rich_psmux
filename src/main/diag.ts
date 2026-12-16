@@ -218,11 +218,23 @@ export function secretMask(s: string): string {
     .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
     // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
     .replace(/\b((?:set-)?cookie\\?["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
-    // 키워드에서 바로 시작한다(앞 낱말은 어차피 그대로 둔다): 긴 키(ENV_…_ACCESS_TOKEN)도 걸리고, 글자 줄에서 시작점마다 되짚지 않는다
-    .replace(/(token|secret|password|passwd|credentials?|private_key|api[_-]?key)(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
-      // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
-      (m, k: string, sep: string, v: string) => (/tokens?$/i.test(k) && /^\d+$/.test(v) ? m : `${k}${sep}<redacted>`));
+    // 키워드에서 바로 시작한다(앞 낱말은 어차피 그대로 둔다): 긴 키(ENV_…_ACCESS_TOKEN)도 걸리고, 글자 줄에서 시작점마다 되짚지 않는다.
+    // 키워드 뒤 숫자 꼬리(token2, api_key_2)까지. 글자 꼬리는 받지 않는다(secretary, tokens)
+    .replace(/((?:token|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|passphrase|pwd|credentials?|private[_-]?key|access[_-]?key|api[_-]?key)(?:[_-]?\d{1,3})?)(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
+      (m: string, k: string, sep: string, v: string, off: number, all: string) => {
+        // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
+        if (/tokens?$/i.test(k) && /^\d+$/.test(v)) return m;
+        // 앱이 스스로 남기는 이유 문구(usage.ts "credentials: file not found" 등)는 비밀이 아니다
+        if (/^credentials?$/i.test(k)) {
+          APP_CRED_REASON.lastIndex = off + k.length + sep.length;
+          if (APP_CRED_REASON.test(all)) return m;
+        }
+        return `${k}${sep}<redacted>`;
+      });
 }
+
+/** usage.ts가 쓰는 "credentials: …" 이유 문구의 시작(sticky: 값 자리에서만 본다). */
+const APP_CRED_REASON = /(?:file not found|no usable access token|token expired|unreadable \()/y;
 
 /**
  * 진단 내보내기 파일 내용: 머리글, 크래시 덤프 목록, 로그 꼬리 순. 전체를 사용자 폴더 가리기(옛 줄·워커 줄은 가리지 않고 쓰였다) →
