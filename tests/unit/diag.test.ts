@@ -331,8 +331,8 @@ describe('diagnostics export', () => {
   it('secretMask redacts token-like values and keeps ordinary text', () => {
     const fake = 'sk-ant-api03-FAKE_only-for-test';
     const jwt = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl';
-    const out = secretMask(`key ${fake}; Authorization: Bearer abc.def; bearer xyz123; ${jwt}; access_token=t0k3n&x=1; "refreshToken":"r3fr3sh"; password: hunter2; tokens: 5`);
-    for (const s of [fake, 'abc.def', 'xyz123', jwt, 't0k3n', 'r3fr3sh', 'hunter2']) expect(out).not.toContain(s);
+    const out = secretMask(`key ${fake}; Authorization: Bearer abc.def; Bearer xyz123xyz123xyz123; ${jwt}; access_token=t0k3n&x=1; "refreshToken":"r3fr3sh"; password: hunter2; tokens: 5`);
+    for (const s of [fake, 'abc.def', 'xyz123xyz123xyz123', jwt, 't0k3n', 'r3fr3sh', 'hunter2']) expect(out).not.toContain(s);
     expect(out).toContain('x=1');
     expect(out).toContain('tokens: 5');
     expect(secretMask(out)).toBe(out); // 두 번 걸러도 같다
@@ -353,6 +353,20 @@ describe('diagnostics export', () => {
     expect(out).toContain('input_tokens: 345');
     expect(out).toContain('token=\nnext line stays');
     expect(secretMask('ghp_short and ghp_')).toBe('ghp_short and ghp_');
+  });
+
+  it('secretMask covers escaped-JSON keys, api-key, URL passwords and AWS key ids; prose "bearer" stays', () => {
+    const aws = `${'AKIA'}${'Q'.repeat(16)}`;
+    const out = secretMask([
+      String.raw`{\"accessToken\":\"esc4p3d\",\"x\":1}`, 'api-key: k3y2', 'git https://me:p4ss@host.example/x.git', `id ${aws} end`,
+      'the bearer of bad news', 'Bearer short', String.raw`{\"authorization\":\"Bearer abc\"}`,
+    ].join('\n'));
+    for (const s of ['esc4p3d', 'k3y2', 'p4ss', aws]) expect(out).not.toContain(s);
+    expect(out).toContain(String.raw`{\"authorization\":\"<redacted>\"}`);
+    expect(out).toContain(String.raw`\"accessToken\":\"<redacted>\",\"x\":1`);
+    expect(out).toContain('https://me:<redacted>@host.example/x.git');
+    expect(out).toContain('the bearer of bad news');
+    expect(out).toContain('Bearer short');
   });
 
   it('diagnosticsText keeps the section order, marks missing parts and masks profile paths and secrets', () => {
@@ -383,17 +397,6 @@ describe('diagnostics export', () => {
     expect(big!.startsWith('z')).toBe(true);
   });
 
-  it('listCrashDumps lists .dmp only, newest first, with size and time; (none) when empty or missing', () => {
-    expect(listCrashDumps(join(dir, 'missing'))).toEqual(['(none)']);
-    expect(listCrashDumps(dir)).toEqual(['(none)']);
-    writeFileSync(join(dir, 'old.dmp'), 'ab');
-    writeFileSync(join(dir, 'new.DMP'), 'abcd');
-    writeFileSync(join(dir, 'notes.txt'), 'x');
-    utimesSync(join(dir, 'old.dmp'), new Date(1000_000), new Date(1000_000));
-    utimesSync(join(dir, 'new.DMP'), new Date(2000_000), new Date(2000_000));
-    expect(listCrashDumps(dir)).toEqual([`new.DMP  4 bytes  ${new Date(2000_000).toISOString()}`, `old.dmp  2 bytes  ${new Date(1000_000).toISOString()}`]);
-  });
-});
   it('readTail: exactly maxBytes is returned whole; a cut window with no newline becomes a marker line', async () => {
     const f = join(dir, 'app.log');
     writeFileSync(f, `${'a'.repeat(29)}\n`);
@@ -402,6 +405,17 @@ describe('diagnostics export', () => {
     expect(await readTail(f, 31)).toBe('(line longer than the tail limit, omitted)');
   });
 
+  it('listCrashDumps lists .dmp only, newest first, with size and time; (none) when empty or missing', () => {
+    expect(listCrashDumps(join(dir, 'missing'))).toEqual(['(none)']);
+    expect(listCrashDumps(dir)).toEqual(['(none)']);
     writeFileSync(join(dir, 'file'), 'x');
     expect(listCrashDumps(join(dir, 'file'))).toEqual([expect.stringMatching(/^\(list failed: E[A-Z]+\)$/)]);
     rmSync(join(dir, 'file'));
+    writeFileSync(join(dir, 'old.dmp'), 'ab');
+    writeFileSync(join(dir, 'new.DMP'), 'abcd');
+    writeFileSync(join(dir, 'notes.txt'), 'x');
+    utimesSync(join(dir, 'old.dmp'), new Date(1000_000), new Date(1000_000));
+    utimesSync(join(dir, 'new.DMP'), new Date(2000_000), new Date(2000_000));
+    expect(listCrashDumps(dir)).toEqual([`new.DMP  4 bytes  ${new Date(2000_000).toISOString()}`, `old.dmp  2 bytes  ${new Date(1000_000).toISOString()}`]);
+  });
+});

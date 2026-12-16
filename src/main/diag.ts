@@ -204,16 +204,20 @@ export async function readTail(file: string, maxBytes: number): Promise<string |
 
 /** 인증 정보처럼 보이는 값을 <redacted>로(진단 내보내기의 안전망: 지금 log()가 토큰을 쓰는 곳은 없다). */
 export function secretMask(s: string): string {
-  // 구분자 뒤 공백은 한 칸까지만(` ?`): 값이 빈 `token=` 다음 줄·다음 낱말을 가리지 않게
+  // 구분자 뒤 공백은 한 칸까지만(` ?`): 값이 빈 `token=` 다음 줄·다음 낱말을 가리지 않게. 따옴표 앞 `\`는 이스케이프된 JSON(`{\"accessToken\":\"x\"}`)
   return s
     .replace(/sk-ant-[A-Za-z0-9_-]+/g, '<redacted>')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '<redacted>')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '<redacted>')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '<redacted>')
-    .replace(/\b(authorization["']? ?[:=] ?["']?)(?:(?:bearer|basic) +)?[^\s"',;]+/gi, '$1<redacted>')
-    .replace(/\b(bearer +)[A-Za-z0-9._~+/=-]+/gi, '$1<redacted>')
+    // URL 속 자격 증명(scheme://user:pass@host): 비밀번호만
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi, '$1<redacted>@')
+    .replace(/\b(authorization\\?["']? ?[:=] ?\\?["']?)(?:(?:bearer|basic) +)?[^\s"',;\\]+/gi, '$1<redacted>')
+    // 헤더 밖의 Bearer는 인증 방식 표기(대문자 B)와 토큰 모양(16자 이상)일 때만: 산문의 "bearer of"는 그대로
+    .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
     // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
-    .replace(/\b((?:set-)?cookie["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
-    .replace(/\b([A-Za-z_-]*(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(["']? ?[:=] ?["']?)([^\s"',;&<]+)/gi,
+    .replace(/\b((?:set-)?cookie\\?["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
+    .replace(/\b([A-Za-z_-]*(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
       // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
       (m, k: string, sep: string, v: string) => (/tokens?$/i.test(k) && /^\d+$/.test(v) ? m : `${k}${sep}<redacted>`));
 }
