@@ -42,6 +42,9 @@ describe('argvSummary', () => {
     // 이름으로 시작하는 다른 폴더는 그대로, 8.3 확장자까지 가린다
     expect(argvSummary(['C:\\Users\\ab;', 'C:\\Users\\abc\\x', 'C--Users-ab-proj', 'C--Users-abc-x', 'C:\\Users\\FIRST~1.LAS\\y'], 'C:\\Users\\ab'))
       .toBe(JSON.stringify(['%USERPROFILE%;', 'C:\\Users\\abc\\x', '%USERPROFILE%-proj', 'C--Users-abc-x', '%USERPROFILE%\\y']));
+    // 문장 끝 '.'·'-'(끝·공백 앞)는 가리고, ab.old·ab-old·ab_1·abc 형제 폴더는 그대로
+    expect(argvSummary(['read C:\\Users\\ab.', 'C:\\Users\\ab. x', 'C:\\Users\\ab-', 'C:\\Users\\ab- x', 'C:\\Users\\ab.old', 'C:\\Users\\ab-old', 'C:\\Users\\ab_1', 'C:\\Users\\abc'], 'C:\\Users\\ab'))
+      .toBe(JSON.stringify(['read %USERPROFILE%.', '%USERPROFILE%. x', '%USERPROFILE%-', '%USERPROFILE%- x', 'C:\\Users\\ab.old', 'C:\\Users\\ab-old', 'C:\\Users\\ab_1', 'C:\\Users\\abc']));
   });
 });
 
