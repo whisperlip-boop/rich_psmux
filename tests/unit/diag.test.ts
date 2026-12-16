@@ -39,6 +39,9 @@ describe('argvSummary', () => {
     expect(argvSummary(['C:/Users/someone.else/a', 'c:\\users//SOMEON~1\\b', '--x=C:/Users/SOMEON~12/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1'], home))
       .toBe(JSON.stringify(['%USERPROFILE%/a', '%USERPROFILE%\\b', '--x=%USERPROFILE%/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1']));
     expect(argvSummary(['/home/me/x', 'me'], '/home/me/')).toBe(JSON.stringify(['%USERPROFILE%/x', 'me']));
+    // 이름으로 시작하는 다른 폴더는 그대로, 8.3 확장자까지 가린다
+    expect(argvSummary(['C:\\Users\\ab;', 'C:\\Users\\abc\\x', 'C--Users-ab-proj', 'C--Users-abc-x', 'C:\\Users\\FIRST~1.LAS\\y'], 'C:\\Users\\ab'))
+      .toBe(JSON.stringify(['%USERPROFILE%;', 'C:\\Users\\abc\\x', '%USERPROFILE%-proj', 'C--Users-abc-x', '%USERPROFILE%\\y']));
   });
 });
 

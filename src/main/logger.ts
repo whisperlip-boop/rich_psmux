@@ -23,9 +23,10 @@ export function homeMask(home: string): (v: string) => string {
   const last = parts.pop();
   if (!last) return (v) => v;
   const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const path = `${parts.map((p) => `${esc(p)}[\\\\/]+`).join('')}(?:${esc(last)}|[^\\\\/~.]{1,6}~\\d+)`;
+  // 이름 바로 뒤가 이름 글자면 다른 폴더(C:\Users\ab → C:\Users\abc)라 가리지 않는다. 8.3 형태는 확장자(FIRST~1.LAS)까지
+  const path = `${parts.map((p) => `${esc(p)}[\\\\/]+`).join('')}(?:${esc(last)}(?![A-Za-z0-9._~-])|[^\\\\/~.]{1,6}~\\d+(?:\\.[^\\\\/.\\s]{1,3})?)`;
   // projects 아래 폴더 이름(claudeHome.projectDirName 규칙: 영숫자 아닌 글자 → '-')도. 이름에 영숫자가 없으면 이름이 드러나지 않아 뺀다
-  const encoded = /[A-Za-z0-9]/.test(last) ? `|${[...parts, last].join('\\').replace(/[^A-Za-z0-9]/g, '-')}` : '';
+  const encoded = /[A-Za-z0-9]/.test(last) ? `|${[...parts, last].join('\\').replace(/[^A-Za-z0-9]/g, '-')}(?![A-Za-z0-9])` : '';
   const re = new RegExp(`${path}${encoded}`, 'gi');
   return (v) => v.replace(re, '%USERPROFILE%');
 }
