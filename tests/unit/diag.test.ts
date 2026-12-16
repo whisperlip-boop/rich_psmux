@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearLockAcks, clearRunMarker, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
+import { argvSummary, clearLockAcks, clearRunMarker, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -129,6 +129,15 @@ describe('pruneCrashDumps', () => {
     pruneCrashDumps(join(dir, 'nope'), 5);
     pruneCrashDumps(dir, 5);
     expect(logs).toEqual([]);
+  });
+});
+
+describe('lockNoAnswer', () => {
+  it('shows the notice only when the retry ran, the ack channel is trusted and no ack came', () => {
+    const all: [boolean, boolean, boolean][] = [];
+    for (const r of [false, true]) for (const t of [false, true]) for (const a of [false, true]) all.push([r, t, a]);
+    // 재시도 안 함(가드·retryLock 예외), 옛 확인을 못 지움, 확인이 옴 → 모두 조용히 끝낸다
+    expect(all.filter(([r, t, a]) => lockNoAnswer(r, t, a))).toEqual([[true, true, false]]);
   });
 });
 
@@ -307,3 +316,4 @@ describe('hangStep', () => {
     expect(() => new Function(HANG_WATCH_SRC)).not.toThrow();
   });
 });
+

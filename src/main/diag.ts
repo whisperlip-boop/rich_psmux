@@ -168,6 +168,19 @@ export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: num
   return null;
 }
 
+/**
+ * 잠금을 끝내 못 얻은 실행이 "실행 중인 앱이 응답하지 않음" 안내를 띄울지. 재시도를 끝까지 했고(retryLock이 돌았음),
+ * 확인 파일을 믿을 수 있는데(옛 확인을 지웠음) 확인이 오지 않았을 때만. 아무것도 끝내지 않는다.
+ *
+ * Args:
+ *   retried: 재시도가 돌았는지(hasSingleInstanceLock 가드를 지났고 retryLock이 던지지 않음).
+ *   ackTrusted: 이 pid의 옛 확인 파일을 지웠는지.
+ *   acked: 실행 중인 앱이 확인을 썼는지.
+ */
+export function lockNoAnswer(retried: boolean, ackTrusted: boolean, acked: boolean): boolean {
+  return retried && ackTrusted && !acked;
+}
+
 /** 거절된 실행 하나의 확인 파일(<앱 데이터>/lock-ack-<pid>). 실행마다 따로 두어 여러 실행이 서로의 확인을 덮어쓰지 않는다. */
 const ackFile = (dir: string, pid: number): string => join(dir, `lock-ack-${pid}`);
 

@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
+import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -81,7 +81,7 @@ const LOCK_WAIT_MS = 8000;
 /** main 멈춤 감시의 심장박동 간격(ms). 워커가 1 s마다 보므로 그보다 짧게. */
 const HANG_BEAT_MS = 500;
 // 설정·화면 상태·애드온을 읽기 전에 잠금부터 잡는다(기다린 끝에 얻으면 이전 실행이 끝난 뒤의 상태를 읽는다)
-const gotLock = acquireSingleInstanceLock();
+const lockResult = acquireSingleInstanceLock();
 /** app ready 시각(기동 시간 진단 로그의 기준). */
 let readyAt = 0;
 const sinceReady = (): number => Date.now() - readyAt;
@@ -2013,33 +2013,36 @@ function startLagProbe(): void {
  * 이전 실행이 정상이면 시도마다 second-instance를 받으므로 재시도에는 lockRetry 표시를 붙인다.
  * 정상인 실행은 <앱 데이터>/lock-ack-<이 실행의 pid>를 써서 답하고, 그 답을 보면 기다리지 않고 바로 끝낸다.
  */
-function acquireSingleInstanceLock(): boolean {
+function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   const pid = process.pid;
   // 같은 pid였던 예전 실행의 확인이 남아 있으면 지운다. 못 지우면 확인을 믿지 않고 예전처럼 재시도 끝까지 기다린다
   const ackCleared = clearLockAcks(dataDir, pid);
-  if (app.requestSingleInstanceLock({ pid })) return true;
+  if (app.requestSingleInstanceLock({ pid })) return 'locked';
   const t0 = Date.now();
   const who = `argv ${argvSummary(process.argv, homedir())}, ppid ${process.ppid}`;
   let waited: number | null = null;
   let acked = false;
+  let retried = false;
   const ackSeen = ackCleared ? lockAckReader(dataDir, pid) : () => false;
   // 실패한 요청 뒤에도 잠금을 가진 것으로 보이면 Electron 동작이 예상과 다른 것: 다시 시도하지 않고 예전처럼 끝낸다(두 실행 방지)
   if (!app.hasSingleInstanceLock()) {
     try {
       const cell = new Int32Array(new SharedArrayBuffer(4));
       waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n, pid }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS, () => (acked = ackSeen()));
+      retried = true;
     } catch (e) {
       log('warn', `startup: single-instance lock retry failed: ${errCode(e)}`);
     }
   }
   if (waited !== null) {
     log('info', `startup: single-instance lock obtained after ${waited} ms (the previous instance exited; ${who})`);
-    return true;
+    return 'locked';
   }
+  const noAnswer = lockNoAnswer(retried, ackCleared, acked);
   clearLockAcks(dataDir, pid);
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
-  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
-  return false;
+  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : noAnswer ? 'no answer, notice shown' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
+  return noAnswer ? 'noAnswer' : 'refused';
 }
 
 const ackLaunch = lockAckWriter(dataDir);
@@ -2052,8 +2055,14 @@ app.on('second-instance', (_e, argv, cwd, data) => {
   log('info', `second-instance: another launch was refused by the single-instance lock; focusing the window (argv ${argvSummary(argv, homedir())}, cwd ${argvSummary([cwd], homedir())})`);
   win?.focus();
 });
-if (!gotLock) {
+if (lockResult === 'refused') {
   app.quit();
+} else if (lockResult === 'noAnswer') {
+  // 실행 중인 앱이 응답하지 않음: 알리기만 하고 끝낸다(아무것도 끝내지 않음). 언어·대화 상자는 ready 뒤에야 믿을 수 있다
+  void app.whenReady().then(() => {
+    setLang(effectiveLang());
+    return dialog.showMessageBox({ type: 'warning', title: 'Rich psmux', message: tr('launch.noAnswer'), detail: tr('launch.noAnswer.detail'), buttons: [tr('common.close')], noLink: true });
+  }).catch((e: unknown) => log('warn', `startup: no-answer notice failed: ${errMsg(e)}`)).finally(() => app.quit());
 } else {
   // main 멈춤 감시는 ready를 기다리지 않고 잠금을 얻은 즉시(기동 중 멈춤도 기록). 실패는 startHangWatch가 기록만 하고 기동을 막지 않는다
   setInterval(startHangWatch(), HANG_BEAT_MS).unref();
