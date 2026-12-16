@@ -207,9 +207,11 @@ describe('single-instance ack', () => {
     writeFileSync(ack(1), '1');
     writeFileSync(ack(2), '2');
     writeFileSync(join(dir, 'lock-ack'), '3'); // 1.1.3 개발판의 공용 파일
+    writeFileSync(join(dir, 'lock-ack-1.bak'), 'x'); // 이름이 다르면 남긴다
+    writeFileSync(join(dir, 'lock-acks'), 'x');
     writeFileSync(join(dir, 'settings.json'), '{}');
     expect(clearLockAcks(dir)).toBe(true);
-    expect(readdirSync(dir)).toEqual(['settings.json']);
+    expect(readdirSync(dir).sort()).toEqual(['lock-ack-1.bak', 'lock-acks', 'settings.json']);
     expect(clearLockAcks(join(dir, 'missing'))).toBe(false);
     expect(logs).toEqual(['warn single-instance ack list failed: ENOENT']);
   });

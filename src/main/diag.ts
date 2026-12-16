@@ -226,7 +226,7 @@ export function lockAckReader(dir: string, pid: number): () => boolean {
 export function clearLockAcks(dir: string, pid?: number): boolean {
   let names: string[];
   try {
-    names = pid === undefined ? readdirSync(dir).filter((n) => n.startsWith('lock-ack')) : [`lock-ack-${pid}`];
+    names = pid === undefined ? readdirSync(dir).filter((n) => /^lock-ack(-\d+)?$/.test(n)) : [`lock-ack-${pid}`];
   } catch (e) {
     log('warn', `single-instance ack list failed: ${errCode(e)}`);
     return false;
