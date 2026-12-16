@@ -30,6 +30,6 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
 - **No-answer notice, false positive**: the notice also shows when the running instance is still starting (no window
   yet, so no ack) or takes more than 8 s to exit (`src/main/index.ts:2072`). A "busy" ack from the running instance
   would tell these apart.
-- **Diagnostics tail, broken first character**: when the 5 MiB window holds no newline, `readTail`
-  (`src/main/diag.ts:190`) keeps the cut first character, which can decode as U+FFFD.
+- **Log mask, known limit**: the URL-encoded form of the profile path (`C:%5CUsers%5C<name>`) is not masked
+  (`src/main/logger.ts` homeMask).
 - **Not verified**: a native menu or file dialog held open over 8 s may log a false "main thread blocked" line.
