@@ -334,6 +334,23 @@ describe('diagnostics export', () => {
     expect(secretMask(out)).toBe(out); // 두 번 걸러도 같다
   });
 
+  it('secretMask covers cookies, x-api-key, credentials, passwd, private_key and GitHub token shapes; leaves counts and the next line alone', () => {
+    // 소스에 토큰 모양 문자열을 두지 않으려고 실행 중에 만든다
+    const ghp = `${'ghp'}_${'Q'.repeat(36)}`;
+    const pat = `${'github'}_pat_${'Q'.repeat(30)}_${'R'.repeat(20)}`;
+    const out = secretMask([
+      'Cookie: sid=c00k1e; theme=dark', 'set-cookie: x=s3t', 'x-api-key: k3yval', 'credentials=cr3d', 'credential: cr3d2',
+      'passwd=pw0rd', '"private_key":"pk3y"', `push ${ghp} done`, `pat ${pat} done`,
+      'output_token=12', 'input_tokens: 345', 'token=', 'next line stays',
+    ].join('\n'));
+    for (const s of ['c00k1e', 'dark', 's3t', 'k3yval', 'cr3d', 'pw0rd', 'pk3y', ghp, pat]) expect(out).not.toContain(s);
+    expect(out).toContain('push <redacted> done');
+    expect(out).toContain('output_token=12');
+    expect(out).toContain('input_tokens: 345');
+    expect(out).toContain('token=\nnext line stays');
+    expect(secretMask('ghp_short and ghp_')).toBe('ghp_short and ghp_');
+  });
+
   it('diagnosticsText keeps the section order, marks missing parts and masks profile paths and secrets', () => {
     const home = 'C:\\Users\\someone';
     const log = `a C:\\Users\\someone\\x\nb C:/Users/someone/y\nc C:\\Users\\SOMEON~1\\z\nd projects\\C--Users-someone-proj\ne sk-ant-api03-FAKE\n`;

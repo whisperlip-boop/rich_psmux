@@ -201,12 +201,18 @@ export async function readTail(file: string, maxBytes: number): Promise<string |
 
 /** 인증 정보처럼 보이는 값을 <redacted>로(진단 내보내기의 안전망: 지금 log()가 토큰을 쓰는 곳은 없다). */
 export function secretMask(s: string): string {
+  // 구분자 뒤 공백은 한 칸까지만(` ?`): 값이 빈 `token=` 다음 줄·다음 낱말을 가리지 않게
   return s
     .replace(/sk-ant-[A-Za-z0-9_-]+/g, '<redacted>')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '<redacted>')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '<redacted>')
-    .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"',;]+/gi, '$1<redacted>')
-    .replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1<redacted>')
-    .replace(/\b([A-Za-z_]*(?:token|secret|password|api_?key))(["']?\s*[:=]\s*["']?)[^\s"',;&<]+/gi, '$1$2<redacted>');
+    .replace(/\b(authorization["']? ?[:=] ?["']?)(?:(?:bearer|basic) +)?[^\s"',;]+/gi, '$1<redacted>')
+    .replace(/\b(bearer +)[A-Za-z0-9._~+/=-]+/gi, '$1<redacted>')
+    // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
+    .replace(/\b((?:set-)?cookie["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
+    .replace(/\b([A-Za-z_-]*(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(["']? ?[:=] ?["']?)([^\s"',;&<]+)/gi,
+      // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
+      (m, k: string, sep: string, v: string) => (/tokens?$/i.test(k) && /^\d+$/.test(v) ? m : `${k}${sep}<redacted>`));
 }
 
 /**
