@@ -26,7 +26,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
+import { argvSummary, clearLockAcks, clearRunMarker, errCode, lagReportDue, lockAckReader, lockAckWriter, maskHome, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -740,7 +740,7 @@ async function saveSettingsNow(raw: unknown): Promise<SaveSettingsResult> {
   if (prev.historyDir !== next.historyDir) {
     history = { status: 'loading', items: [] };
     send('history:update', history);
-    void indexer.restart(() => setProjectsDir(next.historyDir)).catch((e) => log('error', `history restart failed: ${errMsg(e)}`));
+    void indexer.restart(() => setProjectsDir(next.historyDir)).catch((e) => log('error', `history restart failed: ${errCode(e)}`));
   } else if (prev.showSdkSessions !== next.showSdkSessions && indexer.ready) {
     publishHistory();
   }
@@ -1076,7 +1076,7 @@ async function refreshRunning(): Promise<RunningConversation[]> {
       return { ours, resumeSessionId: ours ? readSessionMeta(dataDir, ps)?.resumeSessionId : undefined };
     });
   } catch (e) {
-    log('warn', `running sessions read failed: ${errMsg(e)}`);
+    log('warn', `running sessions read failed: ${errCode(e)}`);
   }
   // 실행 목록에서 빠진 대화의 강제 종료 제안은 버린다
   for (const k of [...forceOffers.keys()]) if (!running.some((r) => r.sessionId.toLowerCase() === k)) forceOffers.delete(k);
@@ -1439,7 +1439,7 @@ async function runContentSearch(query: string): Promise<ContentSearchResultDto> 
     log('info', `content search: ${r.scanned}/${targets.length} files, ${r.hits.length} hits, ${r.failed} unreadable, ${Date.now() - t0} ms${token.cancelled ? ', cancelled' : ''}`);
     return { ok: true, cancelled: token.cancelled, hits: r.hits };
   } catch (e) {
-    log('warn', `content search failed: ${errMsg(e)}`);
+    log('warn', `content search failed: ${errCode(e)}`);
     return { ok: false, cancelled: false, hits: [] };
   } finally {
     if (contentToken === token) contentToken = null;
@@ -1763,7 +1763,7 @@ function registerIpc(): void {
       }
       return { ok: true, path: saveClipPng(dataDir, buf) };
     } catch (e) {
-      log('error', `clip image save failed: ${errMsg(e)}`);
+      log('error', `clip image save failed: ${errCode(e)}`);
       return { ok: false, error: tr('clip.saveFailedErr', { err: errMsg(e) }) };
     }
   });
@@ -2065,7 +2065,7 @@ if (!gotLock) {
     app.setPath('crashDumps', crashDir);
     crashReporter.start({ uploadToServer: false });
   } catch (e) {
-    log('warn', `crash reporter start failed: ${errMsg(e)}`);
+    log('warn', `crash reporter start failed: ${errCode(e)}`);
   }
   app.on('child-process-gone', (_e, d) => {
     log(d.reason === 'clean-exit' ? 'info' : 'warn', `child process gone: type=${d.type} reason=${d.reason} exitCode=${d.exitCode} name=${d.name ?? '-'}`);
@@ -2088,7 +2088,7 @@ if (!gotLock) {
     try {
       ensureExecShim(dataDir);
     } catch (e) {
-      log('warn', `exec shim write failed: ${errMsg(e)}`);
+      log('warn', `exec shim write failed: ${errCode(e)}`);
     }
     void checkShimPolicy().catch((e) => log('warn', `exec shim policy check failed: ${errMsg(e)}`));
     if (addon) protocol.handle(ADDON_SCHEME, (req) => serveAddon(addon, req.url));
@@ -2099,7 +2099,7 @@ if (!gotLock) {
     refreshKeepAwake();
     // 설정이 꺼져 있으면 아무 호출도 하지 않는다(캐시 파일만 읽어 둠)
     updates.startup(settings.get().checkUpdatesOnStartup);
-    log('info', `app ready (data=${dataDir}, sessionData=${app.getPath('sessionData')})`);
+    log('info', `app ready (data=${maskHome(dataDir, homedir())}, sessionData=${maskHome(app.getPath('sessionData'), homedir())})`);
   });
 }
 

@@ -6,7 +6,8 @@ import { dirname, win32 } from 'node:path';
 import type { EditableSettings, KeepAwakeMode, SettingsErrors, ThemeMode } from '../shared/api';
 import { isAbsoluteWinPath } from '../shared/attach';
 import { isLang, tr, type Lang } from '../shared/i18n';
-import { errMsg, log } from './logger';
+import { errCode } from './diag';
+import { log } from './logger';
 import { probeDir, probeExecutable, unreachableReason, type PathProbe } from './psmux/env';
 
 /** 사용자 설정. */
@@ -292,7 +293,7 @@ export class SettingsStore {
     try {
       return normalizeSettings(JSON.parse(readFileSync(this.file, 'utf8')));
     } catch (e) {
-      log('warn', `settings load failed, using defaults: ${errMsg(e)}`);
+      log('warn', `settings load failed, using defaults: ${errCode(e)}`);
       return { ...DEFAULT_SETTINGS };
     }
   }
@@ -310,7 +311,7 @@ export class SettingsStore {
       writeFileSync(tmp, JSON.stringify(diffFromDefaults(this.cur), null, 2));
       renameSync(tmp, this.file);
     } catch (e) {
-      log('error', `settings save failed: ${errMsg(e)}`);
+      log('error', `settings save failed: ${errCode(e)}`);
     }
     return this.get();
   }

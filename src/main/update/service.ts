@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 
 import type { UpdateFailReason, UpdateItemId, UpdateReleaseId, UpdateRowDto, UpdateRunDto, UpdateStartDto, UpdateStateDto, UpdateStepId } from '../../shared/api';
 import { claudeInvocation, runClaude } from '../auth';
+import { errCode } from '../diag';
 import { killProcessTree } from '../history/procKill';
 import { errMsg, log } from '../logger';
 import { cleanEnv } from '../psmux/env';
@@ -503,7 +504,7 @@ export class UpdateService {
       if (!c) log('info', 'update cache ignored (expired, other app version or invalid)');
       return c;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `update cache read failed: ${errMsg(e)}`);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `update cache read failed: ${errCode(e)}`);
       return null;
     }
   }
@@ -517,7 +518,7 @@ export class UpdateService {
       writeFileSync(tmp, JSON.stringify(data, null, 2));
       renameSync(tmp, this.deps.cacheFile);
     } catch (e) {
-      log('warn', `update cache write failed: ${errMsg(e)}`);
+      log('warn', `update cache write failed: ${errCode(e)}`);
     }
   }
 }
@@ -575,7 +576,7 @@ function spawnStreaming(file: string, args: string[], verbatim: boolean, signal:
       child = spawn(file, args, { windowsHide: true, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: verbatim });
       onPid(child.pid ?? null);
     } catch (e) {
-      log('warn', `update: spawn failed: ${errMsg(e)}`);
+      log('warn', `update: spawn failed: ${errCode(e)}`);
       res(null);
       return;
     }
@@ -606,7 +607,7 @@ function spawnStreaming(file: string, args: string[], verbatim: boolean, signal:
     child.stdout?.on('data', (d: Buffer) => onData(new Uint8Array(d)));
     child.stderr?.on('data', (d: Buffer) => onData(new Uint8Array(d)));
     child.on('error', (e) => {
-      log('warn', `update: process error: ${errMsg(e)}`);
+      log('warn', `update: process error: ${errCode(e)}`);
       done(null);
     });
     child.on('exit', (code) => { timers.push(setTimeout(() => done(code), PIPE_GRACE_MS)); });

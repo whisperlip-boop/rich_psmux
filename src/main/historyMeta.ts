@@ -4,7 +4,8 @@
 import { readFileSync } from 'node:fs';
 
 import { writeJsonAtomic } from './appData';
-import { errMsg, log } from './logger';
+import { errCode } from './diag';
+import { log } from './logger';
 
 /** 저장 형식. */
 export interface HistoryMeta {
@@ -55,7 +56,7 @@ export class HistoryMetaStore {
     try {
       return parseHistoryMeta(JSON.parse(readFileSync(this.file, 'utf8')));
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `history meta load failed, starting empty: ${errMsg(e)}`);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('warn', `history meta load failed, starting empty: ${errCode(e)}`);
       return { overrides: {}, archived: [] };
     }
   }

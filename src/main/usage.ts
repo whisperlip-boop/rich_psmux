@@ -10,7 +10,8 @@ import { basename, dirname, join } from 'node:path';
 import { msg, resolveMsg, type Msg } from '../shared/i18n';
 import { parseOauthUsage, parseUsageRecord, type OauthUsage, type UsageDto } from '../shared/usage';
 import { claudeHomeDir } from './claudeHome';
-import { errMsg, log } from './logger';
+import { errCode } from './diag';
+import { log } from './logger';
 import { writeUsageAtomic } from './usageFile';
 
 /** 사용량 API 주소(Claude Code /usage와 같은 엔드포인트). */
@@ -168,9 +169,9 @@ export class UsageTracker extends EventEmitter {
       this.watcher = watch(dirname(this.file), { persistent: false }, (_ev, f) => {
         if (!f || f === name) this.schedule();
       });
-      this.watcher.on('error', (e) => log('warn', `usage watch error: ${errMsg(e)}`));
+      this.watcher.on('error', (e) => log('warn', `usage watch error: ${errCode(e)}`));
     } catch (e) {
-      log('warn', `usage watch failed: ${errMsg(e)}`);
+      log('warn', `usage watch failed: ${errCode(e)}`);
     }
   }
 
