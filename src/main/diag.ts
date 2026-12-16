@@ -212,14 +212,14 @@ export function secretMask(s: string): string {
     // 반복 길이 제한·연속 문자열 맨 앞에서만 시작: `a-a-a…`·`eyJ-eyJ-…` 같은 긴 줄에서 시작점마다 끝까지 훑는 이차 시간을 막는다
     .replace(/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '<redacted>')
     // URL 속 자격 증명(scheme://user:pass@host): 비밀번호만
-    .replace(/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]+:)[^\s@/]+@/gi, '$1<redacted>@')
+    .replace(/(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]+:)[^\s@/]+@/gi, '$1<redacted>@')
     .replace(/\b(authorization\\?["']? ?[:=] ?\\?["']?)(?:(?:bearer|basic) +)?[^\s"',;\\]+/gi, '$1<redacted>')
     // 헤더 밖의 Bearer는 인증 방식 표기(대문자 B)와 토큰 모양(16자 이상)일 때만: 산문의 "bearer of"는 그대로
     .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
     // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
     .replace(/\b((?:set-)?cookie\\?["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
-    // 앞 \b 없음: 40자보다 긴 키(ENV_…_ACCESS_TOKEN)도 끝 40자에서 걸린다
-    .replace(/([A-Za-z_-]{0,40}(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
+    // 키워드에서 바로 시작한다(앞 낱말은 어차피 그대로 둔다): 긴 키(ENV_…_ACCESS_TOKEN)도 걸리고, 글자 줄에서 시작점마다 되짚지 않는다
+    .replace(/(token|secret|password|passwd|credentials?|private_key|api[_-]?key)(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
       // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
       (m, k: string, sep: string, v: string) => (/tokens?$/i.test(k) && /^\d+$/.test(v) ? m : `${k}${sep}<redacted>`));
 }
