@@ -2062,7 +2062,7 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   const noAnswer = lockNoAnswer(retried, ackCleared, acked);
   clearLockAcks(dataDir, pid);
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
-  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : noAnswer ? 'no answer, notice shown' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
+  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : noAnswer ? 'no answer, showing a notice before quitting' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
   return noAnswer ? 'noAnswer' : 'refused';
 }
 
