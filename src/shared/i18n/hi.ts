@@ -524,7 +524,7 @@ export const hi: Dict = {
   'about.exportFailed': 'डायग्नोस्टिक्स फ़ाइल सहेजी नहीं जा सकी।',
   'action.exportDiagnostics': 'डायग्नोस्टिक्स निर्यात करने',
   'launch.noAnswer': 'Rich psmux पहले से चल रहा है, लेकिन जवाब नहीं दे रहा है।',
-  'launch.noAnswer.detail': 'यह लॉन्च बंद कर दिया गया। खुली हुई Rich psmux विंडो के जवाब देने तक प्रतीक्षा करें, फिर दोबारा प्रयास करें।',
+  'launch.noAnswer.detail': 'अभी ऐप खोलने की यह कोशिश रद्द कर दी गई। खुली हुई Rich psmux विंडो के जवाब देने तक प्रतीक्षा करें, फिर पुनः प्रयास करें।',
   'hist.copyId': 'सत्र ID कॉपी करें',
   'hist.copyResume': 'जारी रखने की कमांड कॉपी करें',
   'action.copy': 'क्लिपबोर्ड पर कॉपी करने',

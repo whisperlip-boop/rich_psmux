@@ -525,7 +525,7 @@ export const mr: Dict = {
   'about.exportFailed': 'डायग्नोस्टिक्स फाइल जतन करता आली नाही.',
   'action.exportDiagnostics': 'डायग्नोस्टिक्स निर्यात करण्यात',
   'launch.noAnswer': 'Rich psmux आधीपासून सुरू आहे, पण प्रतिसाद देत नाही.',
-  'launch.noAnswer.detail': 'हे लाँच बंद केले गेले. उघडी असलेली Rich psmux विंडो प्रतिसाद देईपर्यंत थांबा, मग पुन्हा प्रयत्न करा.',
+  'launch.noAnswer.detail': 'आत्ता ॲप उघडण्याचा प्रयत्न रद्द करण्यात आला. उघडी असलेली Rich psmux विंडो प्रतिसाद देईपर्यंत थांबा, मग पुन्हा प्रयत्न करा.',
   'hist.copyId': 'सत्र ID कॉपी करा',
   'hist.copyResume': 'सुरू ठेवण्याचा आदेश कॉपी करा',
   'action.copy': 'क्लिपबोर्डवर कॉपी करण्यात',

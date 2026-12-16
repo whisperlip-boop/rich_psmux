@@ -410,7 +410,7 @@ export const zhTW: Dict = {
   'dialog.exportDiagnostics': '匯出診斷資訊',
   'dialog.textFiles': '文字檔案',
   'launch.noAnswer': 'Rich psmux 已在執行，但沒有回應。',
-  'launch.noAnswer.detail': '本次啟動已關閉。請等待已開啟的 Rich psmux 視窗恢復回應，然後再試一次。',
+  'launch.noAnswer.detail': '已取消本次啟動。請等待已開啟的 Rich psmux 視窗恢復回應，然後再試一次。',
   'clip.unsupported': '不支援的剪貼簿圖片格式。',
   'clip.none': '剪貼簿中沒有圖片。',
   'clip.tooLarge': '貼上的圖片太大（超過 {mb} MB）。',

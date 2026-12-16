@@ -527,7 +527,7 @@ export const tr: Dict = {
   'about.exportFailed': 'Tanılama dosyası kaydedilemedi.',
   'action.exportDiagnostics': 'Tanılama verilerini dışa aktarma',
   'launch.noAnswer': 'Rich psmux zaten çalışıyor ancak yanıt vermiyor.',
-  'launch.noAnswer.detail': 'Bu başlatma kapatıldı. Açık olan Rich psmux penceresi yanıt verene kadar bekleyin, ardından yeniden deneyin.',
+  'launch.noAnswer.detail': 'Bu başlatma girişimi iptal edildi. Açık olan Rich psmux penceresi yanıt verene kadar bekleyin, ardından yeniden deneyin.',
   'hist.copyId': 'Oturum kimliğini kopyala',
   'hist.copyResume': 'Devam ettirme komutunu kopyala',
   'action.copy': 'Panoya kopyalama',

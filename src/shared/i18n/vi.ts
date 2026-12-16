@@ -407,7 +407,7 @@ export const vi: Dict = {
   'dialog.textFiles': 'Tệp văn bản',
   'dialog.exportDiagnostics': 'Xuất dữ liệu chẩn đoán',
   'launch.noAnswer': 'Rich psmux đang chạy nhưng không phản hồi.',
-  'launch.noAnswer.detail': 'Lần khởi chạy này đã bị đóng. Hãy đợi đến khi cửa sổ Rich psmux đang mở phản hồi, rồi thử lại.',
+  'launch.noAnswer.detail': 'Lần mở ứng dụng này đã bị hủy. Hãy đợi đến khi cửa sổ Rich psmux đang mở phản hồi, rồi thử lại.',
   'dialog.addDir': 'Chọn thư mục để thêm cho trưởng nhóm',
   'clip.unsupported': 'Định dạng hình ảnh trong bảng tạm không được hỗ trợ.',
   'clip.none': 'Không có hình ảnh nào trong bảng tạm.',
