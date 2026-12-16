@@ -412,6 +412,11 @@ describe('diagnostics export', () => {
     expect(out).toContain(String.raw`{\"authorization\":\"<redacted>\"}`);
     expect(out).toContain(String.raw`\"accessToken\":\"<redacted>\",\"x\":1`);
     expect(out).toContain('https://me:<redacted>@host.example/x.git');
+    // scheme 앞 글자·긴 scheme과 무관하게 비밀번호를 가린다
+    const urls = ['curl -xhttp://me:pw1@proxy', '-Uhttps://me:pw2@host', '2.https://me:pw3@host', `${'s'.repeat(40)}://me:pw4@host`];
+    const masked = secretMask(urls.join('\n'));
+    for (const s of ['pw1', 'pw2', 'pw3', 'pw4']) expect(masked).not.toContain(s);
+    expect(masked).toContain('-xhttp://me:<redacted>@proxy');
     expect(out).toContain('the bearer of bad news');
     expect(out).toContain('Bearer short');
   });

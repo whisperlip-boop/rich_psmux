@@ -211,8 +211,8 @@ export function secretMask(s: string): string {
     .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '<redacted>')
     // 반복 길이 제한·연속 문자열 맨 앞에서만 시작: `a-a-a…`·`eyJ-eyJ-…` 같은 긴 줄에서 시작점마다 끝까지 훑는 이차 시간을 막는다
     .replace(/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '<redacted>')
-    // URL 속 자격 증명(scheme://user:pass@host): 비밀번호만
-    .replace(/(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]+:)[^\s@/]+@/gi, '$1<redacted>@')
+    // URL 속 자격 증명(scheme://user:pass@host): 비밀번호만. `://`에서 시작해 앞 글자(-xhttp, 2.https, 긴 scheme)와 무관하다
+    .replace(/(:\/\/[^\s:@/]+:)[^\s@/]+@/g, '$1<redacted>@')
     .replace(/\b(authorization\\?["']? ?[:=] ?\\?["']?)(?:(?:bearer|basic) +)?[^\s"',;\\]+/gi, '$1<redacted>')
     // 헤더 밖의 Bearer는 인증 방식 표기(대문자 B)와 토큰 모양(16자 이상)일 때만: 산문의 "bearer of"는 그대로
     .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
