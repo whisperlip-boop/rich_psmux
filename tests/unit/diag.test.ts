@@ -50,6 +50,17 @@ describe('argvSummary', () => {
       .toBe(JSON.stringify(['%USERPROFILE%/x', '%USERPROFILE%.', '%USERPROFILE%', '/c/Users/abc/x', '/d/Users/ab/x', '/mnt/d/Users/ab']));
     expect(argvSummary(['/e/Users/ab/x'], 'E:\\Users\\ab')).toBe(JSON.stringify(['%USERPROFILE%/x']));
   });
+
+  it('uses the 8.3 form only under a real parent folder, and masks the percent-encoded file-URL spelling', () => {
+    // 부모가 드라이브뿐이거나 없으면 8.3 가리기를 하지 않는다
+    expect(argvSummary(['C:\\PROGRA~1\\y', 'C:\\x\\z'], 'C:\\x')).toBe(JSON.stringify(['C:\\PROGRA~1\\y', '%USERPROFILE%\\z']));
+    expect(argvSummary(['main thread blocked ~5 s'], 'x')).toBe(JSON.stringify(['main thread blocked ~5 s']));
+    const sp = 'C:\\Users\\John Smith';
+    expect(argvSummary(['file:///C:/Users/John%20Smith/a.txt', 'file:///c:/users/john%20smith', 'file:///C:/Users/John%20Smith2/x', 'C:\\Users\\John Smith\\b'], sp))
+      .toBe(JSON.stringify(['file:///%USERPROFILE%/a.txt', 'file:///%USERPROFILE%', 'file:///C:/Users/John%20Smith2/x', '%USERPROFILE%\\b']));
+    expect(argvSummary(['file:///C:/Users/%ED%99%8D%EA%B8%B8%EB%8F%99/x', 'file:///C:/Users/%ed%99%8d%ea%b8%b8%eb%8f%99/y'], 'C:\\Users\\홍길동'))
+      .toBe(JSON.stringify(['file:///%USERPROFILE%/x', 'file:///%USERPROFILE%/y']));
+  });
 });
 
 describe('memSummary / metricsSummary', () => {
