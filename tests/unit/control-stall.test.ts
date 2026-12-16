@@ -50,6 +50,25 @@ describe('ControlClient stall timer', () => {
     expect(gone).toEqual([`stalled: no response for ${STALL}ms (head: list-panes)`]);
   });
 
+  it('a stall on a typed-text command logs the command name only (typed text can be a password)', async () => {
+    void c.command(`send-keys -t %3 -l 'my s3cret words'`, 60000).catch(() => undefined);
+    await advance(STALL);
+    expect(gone).toEqual([`stalled: no response for ${STALL}ms (head: send-keys)`]);
+    expect([...gone, ...logs].join('\n')).not.toContain('s3cret');
+  });
+
+  it('drift detail logs line counts and lengths, not the pane content or the typed text', async () => {
+    // 표지(nonce)가 머리에 있는데 다른 내용의 블록이 오면 어긋남(drift): 본문은 칸 내용일 수 있다
+    void c.barrier();
+    void c.command(`send-keys -t %3 -l 'my s3cret words'`, 60000).catch(() => undefined);
+    proc.stdout.emit('data', Buffer.from('%begin 1 0 1\npane c0ntent line\nsecond\n%end 1 0 1\n'));
+    await advance(0);
+    const all = [...gone, ...logs].join('\n');
+    expect(all).toMatch(/drift detail: block end 2 lines \(lengths 17, 6\); queue 2 head=display-message #/);
+    expect(all).not.toContain('c0ntent');
+    expect(all).not.toContain('s3cret');
+  });
+
   it('a timer that fired late re-arms once instead of disconnecting', async () => {
     void c.command('list-panes', 60000);
     blockFor(STALL_LATE_MS + 500);

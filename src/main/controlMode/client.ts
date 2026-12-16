@@ -27,6 +27,8 @@ export const STALL_LATE_MS = 2000;
 
 /** 성공 시 출력 줄이 없는 명령. 이 자리에 줄이 있는 성공 응답이 오면 다음 명령의 응답으로 본다. */
 const SILENT_CMD_RE = /^send-keys\b/;
+/** 로그에는 명령 이름(첫 낱말)만: 인자에는 입력한 글자(send-keys -l '…', 비밀번호일 수 있음)·폴더·이름이 들어 있다. */
+const cmdName = (cmd: string | undefined): string => cmd?.split(' ', 1)[0] ?? '-';
 
 interface QueueItem {
   cmd: string;
@@ -212,8 +214,8 @@ export class ControlClient extends EventEmitter {
     const head = this.queue.head;
     const r = this.queue.resolve(ev);
     if (r === 'empty') this.opts.log('warn', `[cc ${this.opts.session}] response #${ev.num} without pending command`);
-    else if (r === 'skipped') this.opts.log('warn', `[cc ${this.opts.session}] no response for commands before #${ev.num} (head: ${head?.split(' ').slice(0, 2).join(' ')})`);
-    else if (r === 'realigned') this.opts.log('warn', `[cc ${this.opts.session}] queue realigned by nonce at #${ev.num} (head was: ${head?.split(' ').slice(0, 2).join(' ')})`);
+    else if (r === 'skipped') this.opts.log('warn', `[cc ${this.opts.session}] no response for commands before #${ev.num} (head: ${cmdName(head)})`);
+    else if (r === 'realigned') this.opts.log('warn', `[cc ${this.opts.session}] queue realigned by nonce at #${ev.num} (head was: ${cmdName(head)})`);
     else if (r === 'nonce-mismatch') this.opts.log('warn', `[cc ${this.opts.session}] nonce reply #${ev.num} had other content; barrier failed, connection kept (${this.describe(ev)})`);
     else if (r === 'drift') {
       this.opts.log('warn', `[cc ${this.opts.session}] drift detail: ${this.describe(ev)}`);
@@ -221,10 +223,10 @@ export class ControlClient extends EventEmitter {
     }
   }
 
-  /** 진단 로그용: 응답 블록 앞부분과 큐 상태. */
+  /** 진단 로그용: 응답 블록 모양(줄 수·앞 3줄 길이, 본문은 칸 내용이라 남기지 않음)과 큐 상태. */
   private describe(ev: { ok: boolean; lines: string[]; num: number }): string {
-    const body = ev.lines.slice(0, 3).map((l) => JSON.stringify(l.slice(0, 80))).join(', ');
-    return `block ${ev.ok ? 'end' : 'error'} ${ev.lines.length} lines [${body}]; queue ${this.queue.length} head=${this.queue.head?.slice(0, 60) ?? '-'} #${this.queue.headNum ?? '-'}`;
+    const lens = ev.lines.slice(0, 3).map((l) => l.length).join(', ');
+    return `block ${ev.ok ? 'end' : 'error'} ${ev.lines.length} lines (lengths ${lens || '-'}); queue ${this.queue.length} head=${cmdName(this.queue.head)} #${this.queue.headNum ?? '-'}`;
   }
 
   private resetStall(): void {
@@ -251,7 +253,7 @@ export class ControlClient extends EventEmitter {
         this.armStall();
         return;
       }
-      this.close(`stalled: no response for ${ms}ms (head: ${this.queue.head?.slice(0, 60)})`);
+      this.close(`stalled: no response for ${ms}ms (head: ${cmdName(this.queue.head)})`);
     }), ms);
     this.stallTimer = timer;
   }
