@@ -170,6 +170,8 @@ describe('대화 기록 해석', () => {
   it('줄·문단 구분자를 지우고, 자른 끝의 짝 잃은 서로게이트는 버린다', () => {
     const text = (s: string): string | undefined => parseTranscriptLine(user(s), ctx(), T)[0]?.text;
     expect(text('a\u2028b\u2029c\u009b')).toBe('abc');
+    // bidi \ub36e\uc5b4\uc4f0\uae30\u00b7\uaca9\ub9ac(U+202A-202E, U+2066-2069)\ub3c4 \uc9c0\uc6b4\ub2e4(\uc774\ub984\uc744 \ub4a4\uc9d1\uc5b4 \ubcf4\uc774\uac8c \ud568). RLM \uac19\uc740 \ud45c\uc2dc \ubb38\uc790\ub294 \ub0a8\uae34\ub2e4
+    expect(text('\u202aa\u202bb\u202cc\u202dd\u202ee\u2066f\u2067g\u2068h\u2069i\u200fj')).toBe('abcdefghi\u200fj');
     expect(text(`${'x'.repeat(499)}😀`)).toBe('x'.repeat(499));
   });
 

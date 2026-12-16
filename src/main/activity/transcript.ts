@@ -33,9 +33,9 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
-/** 제어 문자(C0의 줄바꿈·탭 제외, DEL, C1, 줄·문단 구분자)를 지우고 자른다. 잘린 끝의 짝 잃은 서로게이트는 버린다. */
+/** 제어 문자(C0의 줄바꿈·탭 제외, DEL, C1, 줄·문단 구분자, bidi 덮어쓰기·격리)를 지우고 자른다. 잘린 끝의 짝 잃은 서로게이트는 버린다. */
 const clean = (s: string, n: number): string =>
-  s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g, '').trim().slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
+  s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
 /** 한 줄 값(경로·파일 이름): 줄바꿈·탭도 지운다. */
 const cleanLine = (s: string, n: number): string => clean(s.replace(/[\n\r\t]/g, ''), n);
 /** 첫 비어 있지 않은 줄(≤n). 없으면 undefined. */
