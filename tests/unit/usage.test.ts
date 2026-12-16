@@ -349,6 +349,17 @@ describe('UsageTracker', () => {
     expect(mergeWindow({ pct: 3, resetsAt: R2 }, { pct: 80, resetsAt: null }, now)).toEqual({ pct: 80, resetsAt: null });
   });
 
+  it('mergeWindow 경계: 재설정 시각 차이 정확히 60 s는 같은 창, now == resetsAt은 지난 창', () => {
+    const now = 1_000_000_000_000;
+    const R = now + 3600_000;
+    const cur = { pct: 42, resetsAt: R };
+    expect(mergeWindow(cur, { pct: 40, resetsAt: R + 60_000 }, now)).toBe(cur);
+    expect(mergeWindow(cur, { pct: 40, resetsAt: R + 60_001 }, now)).toEqual({ pct: 40, resetsAt: R + 60_001 });
+    expect(mergeWindow(cur, { pct: 90, resetsAt: now }, now)).toBe(cur); // next가 지금 막 지난 창
+    const next = { pct: 1, resetsAt: R };
+    expect(mergeWindow({ pct: 42, resetsAt: now }, next, now)).toBe(next); // cur가 지금 막 지난 창
+  });
+
   it('받은 시각이 미래면 지금으로 잘라 반영하고, 그 뒤 정상 기록도 받는다', async () => {
     const f = join(dir(), 'usage.json');
     const t = new UsageTracker(f, async () => ({ ok: false, error: 'x', reason: 'x' }));

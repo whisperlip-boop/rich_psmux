@@ -36,7 +36,7 @@ describe('argvSummary', () => {
 
   it('also hides the forward-slash and 8.3 short-name forms of the user folder', () => {
     const home = 'C:\\Users\\someone.else';
-    expect(argvSummary(['C:/Users/someone.else/a', 'c:\\users//SOMEON~1\\b', '--x=C:/Users/SOMEON~12/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1'], home))
+    expect(argvSummary(['C:/Users/someone.else/a', 'c:\\users//SOMEON~1.ELS\\b', '--x=C:/Users/SOMEON~12.ELS/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1'], home))
       .toBe(JSON.stringify(['%USERPROFILE%/a', '%USERPROFILE%\\b', '--x=%USERPROFILE%/c', 'C:\\Users\\Public\\d', 'D:\\Users\\someone.else', 'abc~1']));
     expect(argvSummary(['/home/me/x', 'me'], '/home/me/')).toBe(JSON.stringify(['%USERPROFILE%/x', 'me']));
     // 이름으로 시작하는 다른 폴더는 그대로, 8.3 확장자까지 가린다

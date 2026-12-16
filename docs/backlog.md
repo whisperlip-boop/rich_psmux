@@ -25,4 +25,6 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
   drift too. Find the cause before changing anything (suspects, none checked: the
   cached usage file against the live answer, a second source overwriting the first, rounding on one of the paths).
 - **Wording review**: fil, es-419, ml, gu.
+- **Log mask, known limit**: a projects folder name built from the 8.3 short path (e.g. `C--Users-SOMEON-1-proj`) is not
+  masked (`src/main/logger.ts:29` matches only the encoded long name).
 - **Not verified**: a native menu or file dialog held open over 8 s may log a false "main thread blocked" line.
