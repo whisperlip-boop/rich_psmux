@@ -45,6 +45,10 @@ describe('argvSummary', () => {
     // 문장 끝 '.'·'-'(끝·공백 앞)는 가리고, ab.old·ab-old·ab_1·abc 형제 폴더는 그대로
     expect(argvSummary(['read C:\\Users\\ab.', 'C:\\Users\\ab. x', 'C:\\Users\\ab-', 'C:\\Users\\ab- x', 'C:\\Users\\ab.old', 'C:\\Users\\ab-old', 'C:\\Users\\ab_1', 'C:\\Users\\abc'], 'C:\\Users\\ab'))
       .toBe(JSON.stringify(['read %USERPROFILE%.', '%USERPROFILE%. x', '%USERPROFILE%-', '%USERPROFILE%- x', 'C:\\Users\\ab.old', 'C:\\Users\\ab-old', 'C:\\Users\\ab_1', 'C:\\Users\\abc']));
+    // MSYS·WSL 표기는 사용자 폴더의 드라이브로, 같은 오른쪽 경계
+    expect(argvSummary(['/c/Users/ab/x', '/mnt/c/Users/ab.', '/C/Users/AB', '/c/Users/abc/x', '/d/Users/ab/x', '/mnt/d/Users/ab'], 'C:\\Users\\ab'))
+      .toBe(JSON.stringify(['%USERPROFILE%/x', '%USERPROFILE%.', '%USERPROFILE%', '/c/Users/abc/x', '/d/Users/ab/x', '/mnt/d/Users/ab']));
+    expect(argvSummary(['/e/Users/ab/x'], 'E:\\Users\\ab')).toBe(JSON.stringify(['%USERPROFILE%/x']));
   });
 });
 
