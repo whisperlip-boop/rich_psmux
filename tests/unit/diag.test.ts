@@ -355,6 +355,15 @@ describe('diagnostics export', () => {
     expect(secretMask('ghp_short and ghp_')).toBe('ghp_short and ghp_');
   });
 
+  it('secretMask masks keys longer than 40 characters and keeps counts and words like "secretary"', () => {
+    const key = `MY_${'VERY_LONG_'.repeat(5)}ENV_ACCESS_TOKEN`; // 69자
+    expect(key.length).toBeGreaterThan(60);
+    const out = secretMask(`${key}=l0ngv4l\ntokens: 5\ninput_tokens=12\nsecretary: bob`);
+    expect(out).not.toContain('l0ngv4l');
+    expect(out).toContain(`${key}=<redacted>`);
+    expect(out).toContain('tokens: 5\ninput_tokens=12\nsecretary: bob');
+  });
+
   it('secretMask stays linear on long runs of words joined by - or . (no quadratic backtracking)', () => {
     for (const run of ['a-'.repeat(100_000), 'a.'.repeat(100_000), 'eyJ-'.repeat(50_000), 'a_'.repeat(100_000)]) {
       const t0 = performance.now();

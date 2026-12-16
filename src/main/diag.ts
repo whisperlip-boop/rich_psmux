@@ -218,7 +218,8 @@ export function secretMask(s: string): string {
     .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
     // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
     .replace(/\b((?:set-)?cookie\\?["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
-    .replace(/\b([A-Za-z_-]{0,40}(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
+    // 앞 \b 없음: 40자보다 긴 키(ENV_…_ACCESS_TOKEN)도 끝 40자에서 걸린다
+    .replace(/([A-Za-z_-]{0,40}(?:token|secret|password|passwd|credentials?|private_key|api[_-]?key))(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
       // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
       (m, k: string, sep: string, v: string) => (/tokens?$/i.test(k) && /^\d+$/.test(v) ? m : `${k}${sep}<redacted>`));
 }
