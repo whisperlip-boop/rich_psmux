@@ -6,7 +6,7 @@ import { Worker } from 'node:worker_threads';
 
 import type { ProcessMetric } from 'electron';
 
-import { errMsg, log, logFilePath } from './logger';
+import { errMsg, homeMask, log, logFilePath } from './logger';
 
 /** 기동 감시가 끝난 뒤 main 이벤트 루프가 이 값(ms) 넘게 멈추면 경고. */
 export const LAG_REPORT_MS = 1000;
@@ -33,25 +33,9 @@ export function lagReportDue(lag: number, now: number, lastAt: number): boolean 
  *   home: 사용자 폴더(os.homedir()).
  */
 export function argvSummary(items: readonly string[], home: string): string {
-  const shown = items.slice(0, 8).map((v) => maskHome(String(v), home).slice(0, 120));
+  const hide = homeMask(home);
+  const shown = items.slice(0, 8).map((v) => hide(String(v)).slice(0, 120));
   return JSON.stringify(shown) + (items.length > 8 ? ` +${items.length - 8} more` : '');
-}
-
-/**
- * 사용자 폴더를 %USERPROFILE%로 가린다(대소문자 무시): 구분자는 \·/ 둘 다, 마지막 이름은 8.3 짧은 형태(ABCDEF~1)도.
- * shortcut: 짧은 형태는 같은 부모 아래 아무 `이름~숫자`나 가리고(다른 사용자 폴더도), 부모 폴더의 짧은 형태는 보지 않는다. 오탐이 문제가 되면 GetShortPathName 값과 비교한다.
- *
- * Args:
- *   v: 가릴 문자열.
- *   home: 사용자 폴더(os.homedir()). 비면 그대로 돌려준다.
- */
-export function maskHome(v: string, home: string): string {
-  const parts = home.replace(/[\\/]+$/, '').split(/[\\/]+/);
-  const last = parts.pop();
-  if (!last) return v;
-  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`${parts.map((p) => `${esc(p)}[\\\\/]+`).join('')}(?:${esc(last)}|[^\\\\/~.]{1,6}~\\d+)`, 'gi');
-  return v.replace(re, '%USERPROFILE%');
 }
 
 /** fs 오류는 코드만 남긴다(메시지에는 사용자 폴더 아래 전체 경로가 들어 있다). 코드가 없으면 메시지. */

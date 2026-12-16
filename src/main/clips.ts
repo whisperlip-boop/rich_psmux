@@ -5,8 +5,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 
 import { clipFileName, staleClipNames } from '../shared/attach';
-import { errCode } from './diag';
-import { log } from './logger';
+import { errMsg, log } from './logger';
 
 /** 붙여넣기 이미지 폴더. */
 export function clipsDir(dataDir: string): string {
@@ -53,7 +52,7 @@ export function cleanupClips(dataDir: string, nowMs = Date.now(), maxAgeDays = 7
       rmSync(join(dir, name), { force: true });
       n++;
     } catch (e) {
-      log('warn', `clip cleanup failed ${name}: ${errCode(e)}`);
+      log('warn', `clip cleanup failed ${name}: ${errMsg(e)}`);
     }
   }
   if (n) log('info', `clips: removed ${n} file(s) older than ${maxAgeDays} days`);

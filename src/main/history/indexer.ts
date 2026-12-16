@@ -8,7 +8,6 @@ import { dirname } from 'node:path';
 
 import { SESSION_ID_RE } from '../../shared/ids';
 import { listProjectJsonl, readProjectRange, statProjectFile, watchProjects } from '../claudeHome';
-import { errCode } from '../diag';
 import { errMsg, log } from '../logger';
 import { applyLine, emptyFacts, headSatisfied, kindOf, titleOf, type FileFacts, type FileKind } from './jsonlFacts';
 import { JsonlSplitter } from './lineSplitter';
@@ -240,7 +239,7 @@ export class HistoryIndexer extends EventEmitter {
     if (useCache) this.loadCache();
     // 캐시 목록을 바로 내보낸다: 첫 화면(init)의 히스토리가 전체 스캔(기동 중 main이 바쁘면 수 초)을 기다리지 않게. 바뀐 파일은 스캔 끝에 다시 알린다
     if (this.entries.size) this.emit('update', this.items());
-    this.watcher = watchProjects((rel) => this.onWatch(rel), (e) => log('warn', `history watch error: ${errCode(e)} (periodic rescan continues)`));
+    this.watcher = watchProjects((rel) => this.onWatch(rel), (e) => log('warn', `history watch error: ${errMsg(e)} (periodic rescan continues)`));
     this.periodic = setInterval(() => void this.scanAll(), PERIODIC_MS);
     this.saveTimer = setInterval(() => { if (this.dirty) this.saveCache(); }, CACHE_SAVE_MS);
     await this.scanAll();
@@ -342,7 +341,7 @@ export class HistoryIndexer extends EventEmitter {
         if (changed || !this.ready) this.publish();
         this.ready = true;
       } catch (e) {
-        log('error', `history scan failed: ${errCode(e)}`);
+        log('error', `history scan failed: ${errMsg(e)}`);
         this.emit('error', errMsg(e));
       } finally {
         this.scanning = null;
@@ -393,7 +392,7 @@ export class HistoryIndexer extends EventEmitter {
       }
     } catch (e) {
       // 읽기 실패(잠김·삭제 중 등)는 다음 확인 때 다시 시도. 목록에는 이전 값을 유지
-      log('warn', `history read failed ${dir}/${file}: ${errCode(e)}`);
+      log('warn', `history read failed ${dir}/${file}: ${errMsg(e)}`);
       return false;
     }
     return true;
@@ -447,7 +446,7 @@ export class HistoryIndexer extends EventEmitter {
       writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, entries: [...this.entries.values()] }));
       renameSync(tmp, this.cacheFile);
     } catch (e) {
-      log('warn', `history cache save failed: ${errCode(e)}`);
+      log('warn', `history cache save failed: ${errMsg(e)}`);
     }
   }
 }

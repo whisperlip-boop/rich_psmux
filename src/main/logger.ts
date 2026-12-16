@@ -1,6 +1,7 @@
 // 앱 로그: <앱 데이터>/logs/app.log (5MB 넘으면 app.1.log로 교체). 대화 내용(입출력 본문)은 기록하지 않는다.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** 로그 수준. */
@@ -9,6 +10,31 @@ export type LogLevel = 'info' | 'warn' | 'error';
 const MAX_BYTES = 5 * 1024 * 1024;
 let logFile: string | null = null;
 let echo = false;
+
+/**
+ * 사용자 폴더를 %USERPROFILE%로 가리는 함수(정규식은 한 번만 만든다, 대소문자 무시): 구분자는 \·/ 둘 다(겹쳐도), 마지막 이름은 8.3 짧은 형태(ABCDEF~1)도.
+ * shortcut: 짧은 형태는 같은 부모 아래 아무 `이름~숫자`나 가리고(다른 사용자 폴더도), 부모 폴더의 짧은 형태는 보지 않는다. 오탐이 문제가 되면 GetShortPathName 값과 비교한다.
+ *
+ * Args:
+ *   home: 사용자 폴더(os.homedir()). 비면 그대로 돌려주는 함수.
+ */
+export function homeMask(home: string): (v: string) => string {
+  const parts = home.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const last = parts.pop();
+  if (!last) return (v) => v;
+  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const path = `${parts.map((p) => `${esc(p)}[\\\\/]+`).join('')}(?:${esc(last)}|[^\\\\/~.]{1,6}~\\d+)`;
+  // projects 아래 폴더 이름(claudeHome.projectDirName 규칙: 영숫자 아닌 글자 → '-')도. 이름에 영숫자가 없으면 이름이 드러나지 않아 뺀다
+  const encoded = /[A-Za-z0-9]/.test(last) ? `|${[...parts, last].join('\\').replace(/[^A-Za-z0-9]/g, '-')}` : '';
+  const re = new RegExp(`${path}${encoded}`, 'gi');
+  return (v) => v.replace(re, '%USERPROFILE%');
+}
+
+/** 모든 줄에서 사용자 폴더를 가린다(app.log는 진단으로 공유될 수 있다). homedir 실패면 가리지 않는다. */
+let hideHome: (v: string) => string = (v) => v;
+try {
+  hideHome = homeMask(homedir());
+} catch { /* 사용자 폴더를 모름 */ }
 
 /**
  * 로그 파일 위치를 정한다.
@@ -30,7 +56,11 @@ export function logFilePath(): string | null {
 
 /** 한 줄 기록. 기록 실패는 앱 동작을 막지 않는다. */
 export function log(level: LogLevel, msg: string): void {
-  const line = `${new Date().toISOString()} [${level}] ${msg}\n`;
+  let text = msg;
+  try {
+    text = hideHome(msg);
+  } catch { /* 가리기 실패해도 줄은 남긴다 */ }
+  const line = `${new Date().toISOString()} [${level}] ${text}\n`;
   if (echo || !logFile) (level === 'error' ? console.error : console.log)(line.trimEnd());
   if (!logFile) return;
   try {

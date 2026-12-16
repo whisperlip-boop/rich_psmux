@@ -6,8 +6,7 @@ import { dirname, join } from 'node:path';
 
 import { SESSION_ID_RE } from '../shared/ids';
 import { clampSidebarWidth, SIDEBAR_DEFAULT_W } from '../shared/sidebar';
-import { errCode } from './diag';
-import { log } from './logger';
+import { errMsg, log } from './logger';
 
 /** 세션 메타(앱이 만든 세션을 다시 찾고 복원하는 데 쓰는 값). */
 export interface SessionMeta {
@@ -123,7 +122,7 @@ export function removeSessionFiles(dataDir: string, session: string): void {
         removed.push(p.slice(dataDir.length + 1));
       }
     } catch (e) {
-      log('warn', `[${session}] cleanup failed ${p.slice(dataDir.length + 1)}: ${errCode(e)}`);
+      log('warn', `[${session}] cleanup failed ${p}: ${errMsg(e)}`);
     }
   }
   if (removed.length) log('info', `[${session}] app files removed: ${removed.join(', ')}`);
@@ -137,7 +136,7 @@ export function writeJsonAtomic(file: string, value: unknown, what: string): voi
     writeFileSync(tmp, JSON.stringify(value, null, 2));
     renameSync(tmp, file);
   } catch (e) {
-    log('warn', `${what} failed: ${errCode(e)}`);
+    log('warn', `${what} failed: ${errMsg(e)}`);
   }
 }
 

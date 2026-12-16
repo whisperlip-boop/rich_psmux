@@ -8,9 +8,11 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers refer to the 1.1.3 rele
   hang-watch lines) before changing any behaviour.
 - **Launch against a hung instance**: today the launch is lost silently after about 28 s. Design the handling;
   no automatic kill of the hung instance without knowing what it does to the running sessions.
-- **Profile paths in the local log**: mask the full data folder in the `app ready (data=...)` line
-  (`src/main/index.ts:2102`) and the about 34 `failed: ${errMsg(e)}` file-system log lines under `src/main/` that
-  print profile paths (log `diag.errCode` instead).
+- **Profile paths in the local log**: done in 1.1.4 in one place instead of per line: `log()` (`src/main/logger.ts`)
+  masks the user folder in every line (`\` and `/` forms, the 8.3 short form of its last folder, and the encoded
+  projects folder name such as `C--Users-<name>`) as `%USERPROFILE%`. This covers the `app ready (data=...)` line and
+  the `failed: ${errMsg(e)}` lines, which keep their full messages. The hang-watch worker writes app.log on its own
+  but its lines hold only counts and times, so it is not masked.
 - **argv mask**: also mask forward-slash and 8.3 (short name) forms of the profile path (`argvSummary`,
   `src/main/diag.ts:35`).
 - **Ack cleanup**: match the `lock-ack-<pid>` file names with a regex instead of a prefix (`src/main/diag.ts:229`).

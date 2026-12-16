@@ -14,7 +14,6 @@ import { isShellCommand } from '../auth';
 import { findLeadSessionId, findTeamConfig, leadSessionPids, readTeamConfig, scanTranscriptTeam, type TranscriptTeam } from '../claudeHome';
 import { ControlClient, type CommandResult } from '../controlMode/client';
 import { assertSafeToken, inputToCommands, isTypeableLine, literalCommands, splitSubmit, tokensToCommands, xtermDataToTokens } from '../controlMode/quote';
-import { errCode } from '../diag';
 import { pidOwnAlive } from '../history/running';
 import { errMsg, log } from '../logger';
 import { applyHookRecord, emptyHookState, parseHookLine, type HookRecord, type HookState } from '../teams/hookState';
@@ -1143,7 +1142,7 @@ export class TabSession extends EventEmitter {
         this.emitState();
       }
     } catch (e) {
-      log('warn', `[${this.session}] team poll: ${errCode(e)}`);
+      log('warn', `[${this.session}] team poll: ${errMsg(e)}`);
     }
   }
 
@@ -1157,7 +1156,7 @@ export class TabSession extends EventEmitter {
       this.transcriptTeam = scan ? { sid, scan } : null;
       return scan?.name ?? null;
     } catch (e) {
-      log('warn', `[${this.session}] lead transcript read: ${errCode(e)}`);
+      log('warn', `[${this.session}] lead transcript read: ${errMsg(e)}`);
       return prev?.name ?? null;
     }
   }
@@ -1191,7 +1190,7 @@ export class TabSession extends EventEmitter {
       text = buf.subarray(0, lastNl + 1).toString('utf8');
       this.hookOffset += lastNl + 1;
     } catch (e) {
-      log('warn', `[${this.session}] hook events read failed: ${errCode(e)}`);
+      log('warn', `[${this.session}] hook events read failed: ${errMsg(e)}`);
       return;
     } finally {
       if (fd !== null) closeSync(fd);
@@ -1247,7 +1246,7 @@ export class TabSession extends EventEmitter {
       mkdirSync(join(this.opts.dataDir, 'cache'), { recursive: true });
       writeFileSync(this.cacheFile, JSON.stringify(this.labelCache, null, 2));
     } catch (e) {
-      log('warn', `[${this.session}] label cache save failed: ${errCode(e)}`);
+      log('warn', `[${this.session}] label cache save failed: ${errMsg(e)}`);
     }
   }
 

@@ -7,8 +7,7 @@ import { isAbsolute, join, relative } from 'node:path';
 
 import { ADDON_API_VERSION } from '../shared/addonApi';
 import type { AddonDto } from '../shared/api';
-import { errCode } from './diag';
-import { log } from './logger';
+import { errMsg, log } from './logger';
 import { compareVersions, normalizeVersion } from './update/check';
 
 /** 추가 기능 파일을 내주는 스킴(ready 전에 privileged 등록). */
@@ -96,7 +95,7 @@ export function loadAddon(root: string, appVersion: string, quiet = false): Load
   try {
     names = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') say('warn', `addons: cannot read folder: ${errCode(e)}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') say('warn', `addons: cannot read folder: ${errMsg(e)}`);
     return null;
   }
   for (const name of names) {
@@ -109,7 +108,7 @@ export function loadAddon(root: string, appVersion: string, quiet = false): Load
         // 메모장·PowerShell 5가 붙이는 UTF-8 BOM은 JSON.parse가 거부하므로 뗀다
         raw = JSON.parse(readFileSync(mf, 'utf8').replace(/^\uFEFF/, ''));
       } catch (e) {
-        return `manifest.json unreadable: ${errCode(e).split('\n')[0].slice(0, 160)}`;
+        return `manifest.json unreadable: ${errMsg(e).split('\n')[0].slice(0, 160)}`;
       }
       const v = validateManifest(raw, name, appVersion);
       if ('error' in v) return v.error;
@@ -178,7 +177,7 @@ export async function serveAddon(a: LoadedAddon, url: string): Promise<Response>
     const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
     return new Response(await readFile(file), { headers: { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
   } catch (e) {
-    log('warn', `addon: read failed ${url.slice(0, 200)}: ${errCode(e)}`);
+    log('warn', `addon: read failed ${url.slice(0, 200)}: ${errMsg(e)}`);
     return new Response(null, { status: 404 });
   }
 }
