@@ -51,6 +51,12 @@ describe('argvSummary', () => {
     expect(argvSummary(['/e/Users/ab/x'], 'E:\\Users\\ab')).toBe(JSON.stringify(['%USERPROFILE%/x']));
   });
 
+  it('a home name with a lone surrogate does not throw and its plain forms are still masked', () => {
+    const home = 'C:\\Users\\ab\uD800c';
+    expect(() => argvSummary([`${home}\\x`], home)).not.toThrow();
+    expect(argvSummary([`${home}\\x`, 'C:/Users/ab\uD800c/y'], home)).toBe(JSON.stringify(['%USERPROFILE%\\x', '%USERPROFILE%/y']));
+  });
+
   it('uses the 8.3 form only under a real parent folder, and masks the percent-encoded file-URL spelling', () => {
     // 부모가 드라이브뿐이거나 없으면 8.3 가리기를 하지 않는다
     expect(argvSummary(['C:\\PROGRA~1\\y', 'C:\\x\\z'], 'C:\\x')).toBe(JSON.stringify(['C:\\PROGRA~1\\y', '%USERPROFILE%\\z']));

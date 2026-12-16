@@ -34,7 +34,10 @@ export function homeMask(home: string): (v: string) => string {
   const encoded = /[A-Za-z0-9]/.test(last) ? `|${[...parts, last].join('\\').replace(/[^A-Za-z0-9]/g, '-')}(?![A-Za-z0-9])` : '';
   // file URL의 퍼센트 인코딩 표기(file:///C:/Users/John%20Smith): 공백·영어 밖 글자가 든 이름일 때만 위 표기와 다르다
   const slashed = [...parts, last].join('/');
-  const url = encodeURI(slashed);
+  let url = slashed;
+  try {
+    url = encodeURI(slashed);
+  } catch { /* 짝 잃은 서로게이트가 든 이름: 이 표기만 건너뛰고 나머지 표기는 가린다 */ }
   const fileUrl = url !== slashed ? `|${esc(url)}(?![A-Za-z0-9_~%]|[.-][A-Za-z0-9_~])` : '';
   const re = new RegExp(`${path}${encoded}${fileUrl}`, 'gi');
   return (v) => v.replace(re, '%USERPROFILE%');
