@@ -46,7 +46,11 @@ export function agentEvents(prev: TabStateDto | undefined, next: TabStateDto, si
   if (!prev || next.terminating) return [];
   const old = new Map(prev.panes.map((p) => [p.paneId, p]));
   const out: AgentEvent[] = [];
-  for (const p of next.panes) if (p.waiting && (p.waitingAt ?? 0) >= since && !old.get(p.paneId)?.waiting) out.push({ pane: p.paneId, kind: 'approval' });
+  // 대기 시작 시각이 바뀌었으면 한 hook 묶음 안에서 끝나고 다시 시작한 새 대기(main은 같은 대기 동안 시작 시각을 바꾸지 않음)
+  for (const p of next.panes) {
+    const o = old.get(p.paneId);
+    if (p.waiting && (p.waitingAt ?? 0) >= since && (!o?.waiting || o.waitingAt !== p.waitingAt)) out.push({ pane: p.paneId, kind: 'approval' });
+  }
   const lead = next.panes.find((p) => p.paneId === next.leadPaneId);
   if (lead && lead.doneAt !== null && lead.doneAt >= since && lead.doneAt > (old.get(lead.paneId)?.doneAt ?? 0)) out.push({ pane: lead.paneId, kind: 'done' });
   return out;
@@ -136,9 +140,6 @@ export const waitKey = (tabId: string, pane: string): string => `${tabId}\n${pan
  *   onFire: 알릴 때(그때의 탭 상태).
  */
 export function remindWait(timers: TabTimers, tabId: string, pane: string, getTab: () => TabStateDto | undefined, onFire: (tab: TabStateDto) => void): void {
-  // shortcut: a wait that ends and restarts inside one hook batch keeps the old timer, so the reminder may come early
-  // (waitingAt cannot tell waits apart: a later Notification for the same request also updates it); upgrade to a per-pane
-  // wait counter from main if users report it.
   timers.set(waitKey(tabId, pane), WAIT_REMIND_MS, () => {
     const tab = getTab();
     // 리드가 종료됐으면(Claude가 승인 대기 중 죽어 SessionEnd·Stop이 없을 때) waiting이 남아 있어도 알리지 않는다

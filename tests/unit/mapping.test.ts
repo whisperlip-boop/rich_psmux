@@ -107,6 +107,15 @@ describe('hookState', () => {
     applyHookRecord(st, { t: 5, event: 'Notification', sid: 's-pm', notificationType: 'idle_prompt' }, '%1', 'ceo');
     expect(st.waiting['%5']).toBeUndefined();
   });
+  it('keeps the wait start for follow-up records of the same wait; a wait after a clear gets a new start', () => {
+    const st = emptyHookState();
+    applyHookRecord(st, { t: 2, event: 'PermissionRequest', pane: '%5' }, '%1', 'ceo');
+    applyHookRecord(st, { t: 3, event: 'Notification', pane: '%5', notificationType: 'permission_prompt' }, '%1', 'ceo');
+    expect(st.waiting['%5']).toBe(2);
+    applyHookRecord(st, { t: 4, event: 'PostToolUse', pane: '%5' }, '%1', 'ceo');
+    applyHookRecord(st, { t: 5, event: 'PermissionRequest', pane: '%5' }, '%1', 'ceo');
+    expect(st.waiting['%5']).toBe(5);
+  });
   it('records the last turn end (Stop / StopFailure) per pane and keeps it', () => {
     const st = emptyHookState();
     applyHookRecord(st, { t: 10, event: 'Stop', pane: '%1' }, '%1', 'ceo');

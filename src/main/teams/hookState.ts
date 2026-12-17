@@ -22,6 +22,7 @@ export interface HookRecord {
 
 /** 칸별 승인 대기 상태·마지막 차례 종료 시각. */
 export interface HookState {
+  /** 칸별 승인 대기 시작 시각(대기가 끝나지 않은 동안 뒤따르는 대기 기록은 바꾸지 않음). */
   waiting: Record<string, number>;
   /** 칸별 마지막 Stop·StopFailure 시각(차례 끝 알림·읽지 않음 표시 기준, 지우지 않음). */
   done: Record<string, number>;
@@ -66,7 +67,8 @@ export function applyHookRecord(st: HookState, rec: HookRecord, leadPaneId: stri
     st.hints[pane] = { agentType: rec.agentType ?? h.agentType, teammateName: rec.teammateName ?? h.teammateName };
   }
   if (rec.event === 'PermissionRequest' || (rec.event === 'Notification' && rec.notificationType === 'permission_prompt')) {
-    st.waiting[pane] = rec.t;
+    // 대기 시작 시각: 같은 요청의 뒤따르는 기록은 바꾸지 않아, 렌더러가 값이 바뀐 것을 새 대기로 본다(한 묶음 안에서 끝나고 다시 시작한 대기)
+    st.waiting[pane] ??= rec.t;
   } else if (CLEARING.has(rec.event) || (rec.event === 'Notification' && rec.notificationType === 'idle_prompt')) {
     delete st.waiting[pane];
   }

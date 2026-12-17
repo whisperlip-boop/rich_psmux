@@ -127,6 +127,8 @@ describe('tab status aggregation', () => {
     // 이미 대기 중이면 다시 알리지 않음
     const waiting = tab({ panes: [pane('%0'), pane('%1', { waiting: true })] });
     expect(agentEvents(waiting, waiting, 0)).toEqual([]);
+    // 한 hook 묶음 안에서 끝나고 다시 시작한 대기(시작 시각이 바뀜)는 새 대기: 알림·다시 알림 타이머를 새로
+    expect(agentEvents(waiting, tab({ panes: [pane('%0'), pane('%1', { waiting: true, waitingAt: 2000 })] }), 0)).toEqual([{ pane: '%1', kind: 'approval' }]);
     expect(agentEvents(base, tab({ panes: [pane('%0', { doneAt: 200 }), pane('%1')] }), 100)).toEqual([{ pane: '%0', kind: 'done' }]);
     // 처음 본 시각보다 이른 차례 끝, 같은 값, 팀원 차례 끝은 무시
     expect(agentEvents(base, tab({ panes: [pane('%0', { doneAt: 50 }), pane('%1')] }), 100)).toEqual([]);
