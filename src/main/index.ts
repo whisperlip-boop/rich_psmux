@@ -27,7 +27,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, errCode, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, startHangWatch } from './diag';
+import { argvSummary, busyFresh, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, errCode, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -2044,7 +2044,7 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   const who = `argv ${argvSummary(process.argv, homedir())}, ppid ${process.ppid}`;
   let waited: number | null = null;
   let acked = false;
-  let busy = false;
+  let busyAt: number | null = null;
   let retried = false;
   const ackSeen = ackCleared ? lockAckReader(dataDir, pid) : () => null;
   // 실패한 요청 뒤에도 잠금을 가진 것으로 보이면 Electron 동작이 예상과 다른 것: 다시 시도하지 않고 예전처럼 끝낸다(두 실행 방지)
@@ -2053,7 +2053,7 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
       const cell = new Int32Array(new SharedArrayBuffer(4));
       waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n, pid }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS, () => {
         const a = ackSeen();
-        busy ||= a === 'busy';
+        if (a === 'busy') busyAt = Date.now();
         return (acked = a === 'ok');
       });
       retried = true;
@@ -2065,6 +2065,8 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
     log('info', `startup: single-instance lock obtained after ${waited} ms (the previous instance exited; ${who})`);
     return 'locked';
   }
+  // 대기 끝 무렵까지 busy 답이 이어졌을 때만 응답 중으로 본다(처음 몇 번 답한 뒤 멈춘 앱은 안내)
+  const busy = busyFresh(busyAt, Date.now());
   const noAnswer = lockNoAnswer(retried, ackCleared, acked || busy);
   clearLockAcks(dataDir, pid);
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다

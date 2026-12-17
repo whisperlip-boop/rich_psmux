@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, secretMask } from '../../src/main/diag';
+import { argvSummary, busyFresh, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, secretMask } from '../../src/main/diag';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -172,6 +172,14 @@ describe('lockAnswer', () => {
   });
 });
 
+describe('busyFresh', () => {
+  it('trusts a busy answer only for 2 s, so an instance that answered then hung gets the notice', () => {
+    expect(busyFresh(null, 10_000)).toBe(false);
+    expect(busyFresh(8_001, 10_000)).toBe(true);
+    expect(busyFresh(8_000, 10_000)).toBe(false);
+  });
+});
+
 describe('retryLock', () => {
   /** 가짜 시계: sleep과 느린 잠금 요청만 시간을 움직인다. */
   const clock = () => {
@@ -239,6 +247,7 @@ describe('single-instance ack', () => {
     write(4242, true);
     expect(readFileSync(ack(4242), 'utf8')).toBe('4242 busy');
     expect(seen()).toBe('busy');
+    expect(seen()).toBeNull(); // 읽은 busy는 지워진다: 다음 재시도에는 새 답이 있어야 한다
     write(4242);
     expect(seen()).toBe('ok');
     writeFileSync(ack(4242), '4242 b'); // 쓰는 도중 읽힌 조각은 확인이 아니다

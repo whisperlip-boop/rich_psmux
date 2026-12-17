@@ -312,6 +312,14 @@ export function lockAnswer(hasWindow: boolean, upMs: number, quitMs: number | nu
   return upMs < LOCK_BUSY_MAX_MS ? 'busy' : null;
 }
 
+/** 거절된 실행이 busy 답을 믿는 시간(ms): 마지막 busy 뒤로 이만큼 새 답이 없으면 응답하지 않는 것으로 본다(답 뒤에 멈춘 앱). */
+export const LOCK_BUSY_FRESH_MS = 2000;
+
+/** 마지막 busy 답(lastBusyAt, 없으면 null)이 아직 믿을 만한지. */
+export function busyFresh(lastBusyAt: number | null, now: number): boolean {
+  return lastBusyAt !== null && now - lastBusyAt < LOCK_BUSY_FRESH_MS;
+}
+
 /** 거절된 실행 하나의 확인 파일(<앱 데이터>/lock-ack-<pid>). 실행마다 따로 두어 여러 실행이 서로의 확인을 덮어쓰지 않는다. */
 const ackFile = (dir: string, pid: number): string => join(dir, `lock-ack-${pid}`);
 
@@ -341,6 +349,7 @@ export function lockAckWriter(dir: string): (pid: unknown, busy?: boolean) => vo
 /**
  * 거절된 실행 쪽: 이 실행의 확인 파일 상태. 첫 요청 전에 clearLockAcks(dir, pid)로 지워 둬야 한다(pid 재사용으로 남은 옛 확인).
  * 파일 없음은 정상(아직 확인 전). 그 밖의 읽기 실패는 처음 한 번만 기록하고 null.
+ * busy는 읽은 뒤 지운다: 재시도마다 새 답이 있어야 busy로 보고, 멈춘 앱이 남긴 옛 busy를 계속 읽지 않는다.
  *
  * Args:
  *   dir: 앱 데이터 폴더.
@@ -354,7 +363,11 @@ export function lockAckReader(dir: string, pid: number): () => 'ok' | 'busy' | n
   return () => {
     try {
       const s = readFileSync(ackFile(dir, pid), 'utf8').trim();
-      return s === String(pid) ? 'ok' : s === `${pid} busy` ? 'busy' : null;
+      if (s !== `${pid} busy`) return s === String(pid) ? 'ok' : null;
+      try {
+        unlinkSync(ackFile(dir, pid));
+      } catch { /* 못 지우면 다음 읽기에서 다시 busy: 예전처럼 안내 없이 끝날 뿐 */ }
+      return 'busy';
     } catch (e) {
       if (!warned && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
         warned = true;
