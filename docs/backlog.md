@@ -36,8 +36,8 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
 - **Teammate left in the lead's window** (done in 1.1.5): after 3 failed break-panes it is retried every 30 s
   (`BREAK_RETRY_MS`, `refreshOnce`), so it gets its card size once a break succeeds. Retry failures after giving up are
   not logged; the success line is. Known limit: the 30 s retry has no end. If the real failure is a missing reply, each
-  retry can hold that tab's refresh for up to the command timeout (about 10 s) and the timeout writes a warn line;
-  revisit when a real "giving up" line shows up in a log.
+  retry can hold that tab's refresh for up to the command timeout (10 s) and can add a control-mode warn line
+  (`no response for commands before #N`); revisit when a real "giving up" line shows up in a log.
 - **Width re-apply episode counter** (test added in 1.1.5): `tests/unit/pane-reapply.test.ts`.
 - **Lines printed while the lead pane was narrow** stay wrapped (Claude Code hard-wraps them); only new output is wide.
 - **Usage record with one window**: a record that holds only one window blanks the other row (as before 1.1.4).
