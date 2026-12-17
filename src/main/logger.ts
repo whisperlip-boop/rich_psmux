@@ -10,6 +10,16 @@ export type LogLevel = 'info' | 'warn' | 'error';
 const MAX_BYTES = 5 * 1024 * 1024;
 let logFile: string | null = null;
 let echo = false;
+/** 느린 app.log 쓰기 경고 줄(다음 줄과 함께 쓴다). */
+let slowNote = '';
+
+/** 동기 파일 I/O가 이보다 오래 걸리면 경고 한 줄(2026-12-14 창 사라짐 진단: main 멈춤이 파일 I/O에서 오는지). */
+export const SLOW_IO_MS = 1000;
+
+/** 느린 동기 파일 I/O 경고 문구(빠르면 null). kind는 파일 종류만 받는다(경로를 남기지 않음). */
+export function slowIoNote(kind: string, ms: number, bytes: number): string | null {
+  return ms > SLOW_IO_MS ? `slow sync file I/O: ${kind} took ${ms} ms (file ${bytes} bytes)` : null;
+}
 
 /**
  * 사용자 폴더를 %USERPROFILE%로 가리는 함수(정규식은 한 번만 만든다, 대소문자 무시): 구분자는 \·/ 둘 다(겹쳐도), 마지막 이름은 8.3 짧은 형태(ABCDEF~1)도.
@@ -77,10 +87,17 @@ export function log(level: LogLevel, msg: string): void {
   if (echo || !logFile) (level === 'error' ? console.error : console.log)(line.trimEnd());
   if (!logFile) return;
   try {
+    const t0 = Date.now();
+    let size = 0;
     try {
-      if (statSync(logFile).size > MAX_BYTES) renameSync(logFile, logFile.replace(/\.log$/, '.1.log'));
+      size = statSync(logFile).size;
+      if (size > MAX_BYTES) renameSync(logFile, logFile.replace(/\.log$/, '.1.log'));
     } catch { /* 파일 없음 */ }
-    appendFileSync(logFile, line);
+    appendFileSync(logFile, slowNote + line);
+    slowNote = '';
+    // log()를 다시 부르거나 느린 디스크에 동기 쓰기를 한 번 더 하지 않게 경고는 다음 줄과 함께 쓴다
+    const note = slowIoNote('app log', Date.now() - t0, size);
+    if (note) slowNote = `${new Date().toISOString()} [warn] ${note}\n`;
   } catch { /* 디스크 오류 무시 */ }
 }
 

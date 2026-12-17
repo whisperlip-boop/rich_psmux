@@ -6,7 +6,8 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
 `feat/1.1.4` on 2026-12-16; the others refer to the 1.1.3 release commit.
 
 - **Window loss of 2026-12-14** (R1, waiting): find the cause from the 1.1.3 diagnostics (app.log lines, local crash
-  dumps, hang-watch lines) before changing any behaviour.
+  dumps, hang-watch lines) before changing any behaviour. 1.1.5 adds one warn line per sync file I/O call over 1 s
+  (`slow sync file I/O: app log|hook events took N ms (file N bytes)`, `slowIoNote`, `src/main/logger.ts`).
 - **Launch against a hung instance** (R2a done in 1.1.4): the refused launch shows a "not responding" notice and
   quits; nothing is killed (`acquireSingleInstanceLock`, `lockNoAnswer`, `src/main/index.ts:2062`). Still open: any
   automatic handling of the hung instance, not without knowing what it does to the running sessions.

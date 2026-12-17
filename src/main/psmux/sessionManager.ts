@@ -15,7 +15,7 @@ import { findLeadSessionId, findTeamConfig, leadSessionPids, readTeamConfig, sca
 import { ControlClient, type CommandResult } from '../controlMode/client';
 import { assertSafeToken, inputToCommands, isTypeableLine, literalCommands, splitSubmit, tokensToCommands, xtermDataToTokens } from '../controlMode/quote';
 import { pidOwnAlive } from '../history/running';
-import { errMsg, log } from '../logger';
+import { errMsg, log, slowIoNote } from '../logger';
 import { applyHookRecord, emptyHookState, parseHookLine, type HookRecord, type HookState } from '../teams/hookState';
 import { fallbackLabel, leadNameFromCommand, resolveLabels, teamNameFor, type PaneLabel, type TeamConfig } from '../teams/paneMapper';
 import { hasSession, psmuxCli } from './cli';
@@ -1233,8 +1233,13 @@ export class TabSession extends EventEmitter {
     const t0 = Date.now();
     let size = 0;
     try { size = statSync(this.hookEventsFile).size; } catch { return; }
+    // stat·open·read 시간(진단, 호출당 한 줄)
+    const noteSlow = (): void => {
+      const note = slowIoNote('hook events', Date.now() - t0, size);
+      if (note) log('warn', `[${this.session}] ${note}`);
+    };
     if (size < this.hookOffset) this.hookOffset = 0;
-    if (size === this.hookOffset) return;
+    if (size === this.hookOffset) return noteSlow();
     let text = '';
     let fd: number | null = null;
     try {
@@ -1250,6 +1255,7 @@ export class TabSession extends EventEmitter {
       return;
     } finally {
       if (fd !== null) closeSync(fd);
+      noteSlow();
     }
     const recs = text.split('\n').map(parseHookLine).filter((r): r is HookRecord => r !== null);
     // 로그 기록은 동기라 복원 때 수천 건을 재생하면 메인 프로세스가 멈춘다 → 큰 묶음은 요약 한 줄만

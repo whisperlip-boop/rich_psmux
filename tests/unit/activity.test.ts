@@ -17,7 +17,7 @@ import { parseHookLine, type HookRecord } from '../../src/main/teams/hookState';
 import { ActivityHub } from '../../src/renderer/addonHost';
 import type { ActivityEvent } from '../../src/shared/activity';
 
-vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
 /** readFail가 있으면 대화 기록을 끝까지 읽은 뒤 그 오류를 던진다(읽기 실패 경로의 로그 검사용). */
 const io = vi.hoisted(() => ({ readFail: null as Error | null }));
 vi.mock('../../src/main/claudeHome', async (orig) => {
