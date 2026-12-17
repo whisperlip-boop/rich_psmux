@@ -35,7 +35,9 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   the episode, the window stays one column narrow until the card size changes.
 - **Teammate left in the lead's window** (done in 1.1.5): after 3 failed break-panes it is retried every 30 s
   (`BREAK_RETRY_MS`, `refreshOnce`), so it gets its card size once a break succeeds. Retry failures after giving up are
-  not logged; the success line is.
+  not logged; the success line is. Known limit: the 30 s retry has no end. If the real failure is a missing reply, each
+  retry can hold that tab's refresh for up to the command timeout (about 10 s) and the timeout writes a warn line;
+  revisit when a real "giving up" line shows up in a log.
 - **Width re-apply episode counter** (test added in 1.1.5): `tests/unit/pane-reapply.test.ts`.
 - **Lines printed while the lead pane was narrow** stay wrapped (Claude Code hard-wraps them); only new output is wide.
 - **Usage record with one window**: a record that holds only one window blanks the other row (as before 1.1.4).
@@ -49,11 +51,14 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
 - **No-answer notice, false positive** (done in 1.1.5): a running instance with no window yet or quitting answers with
   a "busy" ack (`<pid> busy` in `lock-ack-<pid>`, `lockAckWriter`, `src/main/diag.ts`); the refused launch keeps waiting
   and quits without the notice if the lock does not free. Busy is answered for at most 60 s after process start or
-  quit start (`lockAnswer`); past that no ack is written, so a startup stuck without a window still gets the notice. The refused launch deletes each busy ack it reads and
-  counts busy only if one came in the last 2 s of its wait (`busyFresh`), so an instance that answered and then hung
-  still gets the notice. Not verified on a live app: whether Electron delivers
-  `second-instance` before `ready` (if not, a launch during that early part of startup still gets the notice).
-  A 1.1.4 launch refused by a 1.1.5 instance treats the busy ack as no answer, as before.
+  quit start (`lockAnswer`); past that no ack is written, so a startup stuck without a window still gets the notice.
+  The refused launch deletes each busy ack it reads and counts busy only if one came in the last 2 s of its wait
+  (`busyFresh`), so an instance that answered and then hung still gets the notice. The answer to the last lock request
+  is read once after the wait (`retryLock`). Known limit: an answer written after that read (the running instance slow
+  to handle the last request), or a last busy answer older than 2 s because the last request itself was slow, is
+  missed, so a slow but answering instance can still get the notice. Not verified on a live app: whether Electron
+  delivers `second-instance` before `ready` and while quitting (if not, a launch in those phases still gets the
+  notice). A 1.1.4 launch refused by a 1.1.5 instance treats the busy ack as no answer, as before.
 - **Approval reminder after a restarted wait** (done in 1.1.5): the wait start time no longer moves on follow-up records
   of the same wait (`applyHookRecord`), so a wait that ends and restarts inside one hook batch is a new wait in the
   renderer (`agentEvents`, `src/renderer/tabs.ts`): new approval notice and a new 5 min reminder timer.
