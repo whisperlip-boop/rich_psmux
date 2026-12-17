@@ -48,7 +48,8 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   is not masked (`src/main/logger.ts:21` homeMask).
 - **No-answer notice, false positive** (done in 1.1.5): a running instance with no window yet or quitting answers with
   a "busy" ack (`<pid> busy` in `lock-ack-<pid>`, `lockAckWriter`, `src/main/diag.ts`); the refused launch keeps waiting
-  and quits without the notice if the lock does not free. Not verified on a live app: whether Electron delivers
+  and quits without the notice if the lock does not free. Busy is answered for at most 60 s after process start or
+  quit start (`lockAnswer`); past that no ack is written, so a startup stuck without a window still gets the notice. Not verified on a live app: whether Electron delivers
   `second-instance` before `ready` (if not, a launch during that early part of startup still gets the notice).
   A 1.1.4 launch refused by a 1.1.5 instance treats the busy ack as no answer, as before.
 - **Approval reminder after a restarted wait** (done in 1.1.5): the wait start time no longer moves on follow-up records

@@ -9,6 +9,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { needsReapply, parseListPanes, type PaneInfo } from '../../src/main/psmux/panes';
 import { TabSession } from '../../src/main/psmux/sessionManager';
 
+const logs: string[] = [];
+vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`) }));
+
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 afterEach(() => vi.restoreAllMocks());
@@ -148,11 +151,15 @@ describe('break-pane retry after giving up', () => {
     expect(breaks()).toBe(4); // 30초 뒤 다시
     await f.refresh();
     expect(breaks()).toBe(4);
+    expect(logs.filter((l) => /break-pane %1 failed/.test(l))).toHaveLength(3); // 포기한 뒤의 실패는 기록하지 않는다
     now += 30_000;
     f.sim.breakOk = true;
+    (f.raw.desired as Map<string, { cols: number; rows: number }>).set('%1', { cols: 100, rows: 30 }); // 카드가 원한 크기(창 공유 중이라 적용 못 함)
+    const before = f.sim.sent.length;
     await f.refresh();
     expect(breaks()).toBe(5);
-    expect((f.raw.panes as Map<string, PaneInfo>).get('%1')).toMatchObject({ windowId: '@9', windowPanes: 1 });
+    expect((f.raw.panes as Map<string, PaneInfo>).get('%1')).toMatchObject({ windowId: '@9', windowPanes: 1, width: 100, height: 30 });
+    expect(f.sim.sent.slice(before)).toContain('resize-window -t @9 -x 100 -y 30'); // 분리된 팀원이 카드 크기를 받는다
     expect((f.raw.breakRetryAt as Map<string, number>).size).toBe(0);
   });
 });

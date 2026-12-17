@@ -27,7 +27,7 @@ import {
 } from './claudeHome';
 import { cleanupClips, saveClipPng } from './clips';
 import { selectDetached, sessionHasConversation } from './detached';
-import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, errCode, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, startHangWatch } from './diag';
+import { argvSummary, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, errCode, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, startHangWatch } from './diag';
 import { searchContent, type SearchToken } from './history/contentSearch';
 import { HistoryIndexer } from './history/indexer';
 import { HistoryMetaStore } from './historyMeta';
@@ -2046,7 +2046,7 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   let acked = false;
   let busy = false;
   let retried = false;
-  const ackSeen = ackCleared ? lockAckReader(dataDir, pid) : () => false;
+  const ackSeen = ackCleared ? lockAckReader(dataDir, pid) : () => null;
   // 실패한 요청 뒤에도 잠금을 가진 것으로 보이면 Electron 동작이 예상과 다른 것: 다시 시도하지 않고 예전처럼 끝낸다(두 실행 방지)
   if (!app.hasSingleInstanceLock()) {
     try {
@@ -2075,9 +2075,10 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
 const ackLaunch = lockAckWriter(dataDir);
 app.on('second-instance', (_e, argv, cwd, data) => {
   const d = data as { lockRetry?: unknown; pid?: unknown } | null;
-  // 창이 떠 있고 종료 중이 아닐 때만 받았다고 답한다. 기동·종료 중이면 busy로 답해 거절된 실행은 잠금을 계속 다시 시도하고,
-  // 끝내 못 얻어도 "응답 없음" 안내를 띄우지 않는다(이 처리가 돈다는 것 자체가 main이 멈추지 않았다는 뜻)
-  ackLaunch(d?.pid, !win || quitting);
+  // 창이 떠 있고 종료 중이 아닐 때만 받았다고 답한다. 기동·종료 중(LOCK_BUSY_MAX_MS 안)이면 busy로 답해 거절된 실행은 잠금을
+  // 계속 다시 시도하고, 끝내 못 얻어도 "응답 없음" 안내를 띄우지 않는다. 그보다 오래면 답하지 않는다(창 없이 멈춘 기동 등)
+  const answer = lockAnswer(!!win, process.uptime() * 1000, quitting ? Date.now() - quitAt : null);
+  if (answer) ackLaunch(d?.pid, answer === 'busy');
   // 잠금 재시도가 보낸 반복 알림: 첫 알림에서 이미 기록하고 창을 앞으로 가져왔다
   if (d?.lockRetry) return;
   log('info', `second-instance: another launch was refused by the single-instance lock; focusing the window (argv ${argvSummary(argv, homedir())}, cwd ${argvSummary([cwd], homedir())})`);
@@ -2143,6 +2144,8 @@ if (lockResult === 'refused') {
 }
 
 let quitting = false;
+/** 종료를 시작한 시각(quitting과 함께 정함, second-instance busy 답의 시간 제한). */
+let quitAt = 0;
 /** 검증 자동화(CTD_AUTOSTART_FOLDER)로 이번 실행이 만든 탭. */
 const autoTabs = new Set<string>();
 /** 업데이트 실행 중 종료: 현재 단계 프로세스를 끝내는 처리를 한 번만 한다. */
@@ -2160,6 +2163,7 @@ app.on('before-quit', (e) => {
   }
   if (quitting) return;
   quitting = true;
+  quitAt = Date.now();
   keepAwake.release();
   if (contentToken) contentToken.cancelled = true;
   indexer.stop();

@@ -294,6 +294,24 @@ export function lockNoAnswer(retried: boolean, ackTrusted: boolean, acked: boole
   return retried && ackTrusted && !acked;
 }
 
+/** 기동·종료 중이라고(busy) 답하는 최대 시간(ms). 이보다 길면 멈춘 것으로 보고 답하지 않아 거절된 실행이 "응답 없음" 안내를 띄운다. */
+export const LOCK_BUSY_MAX_MS = 60_000;
+
+/**
+ * 실행 중인 앱이 second-instance에 줄 답. 창이 떠 있으면 'ok', 기동(창 전)·종료가 LOCK_BUSY_MAX_MS 안이면 'busy',
+ * 그보다 길면(창을 만들기 전에 기동이 멈춤 등) null(답하지 않음).
+ *
+ * Args:
+ *   hasWindow: 창이 있는지.
+ *   upMs: 프로세스 시작부터 지난 ms(ready 전 기동도 포함).
+ *   quitMs: 종료 시작부터 지난 ms. 종료 중이 아니면 null.
+ */
+export function lockAnswer(hasWindow: boolean, upMs: number, quitMs: number | null): 'ok' | 'busy' | null {
+  if (quitMs !== null) return quitMs < LOCK_BUSY_MAX_MS ? 'busy' : null;
+  if (hasWindow) return 'ok';
+  return upMs < LOCK_BUSY_MAX_MS ? 'busy' : null;
+}
+
 /** 거절된 실행 하나의 확인 파일(<앱 데이터>/lock-ack-<pid>). 실행마다 따로 두어 여러 실행이 서로의 확인을 덮어쓰지 않는다. */
 const ackFile = (dir: string, pid: number): string => join(dir, `lock-ack-${pid}`);
 
