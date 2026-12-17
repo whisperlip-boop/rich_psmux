@@ -197,8 +197,10 @@ describe('retryLock', () => {
   it('gives up after the bounded wait when the lock never frees', () => {
     const c = clock();
     let tries = 0;
-    expect(retryLock(() => (tries++, false), c.sleep, c.now, 500, 8000)).toBeNull();
+    let checks = 0;
+    expect(retryLock(() => (tries++, false), c.sleep, c.now, 500, 8000, () => (checks++, false))).toBeNull();
     expect(tries).toBe(16);
+    expect(checks).toBe(17); // 요청마다 전에 한 번 + 마지막 요청의 답을 읽는 한 번
     expect(c.now() - 1_000).toBe(8000);
   });
 

@@ -267,6 +267,7 @@ export function diagnosticsText(header: readonly string[], dumps: readonly strin
  *   stepMs: 시도 간격.
  *   maxMs: 최대 대기. 다음 시도가 이 시간을 넘기면 멈춘다.
  *   stop: 대기마다 시도 전에 확인. true면 더 기다리지 않는다(실행 중인 앱이 이 실행을 받았다고 알림).
+ *     끝내 못 얻으면 마지막 요청의 답을 읽게 한 번 더 부른다(결과는 쓰지 않음, 호출 쪽이 답을 기록).
  *
  * Returns:
  *   잠금을 얻기까지 걸린 ms, 끝내 못 얻었거나 stop이면 null.
@@ -278,6 +279,7 @@ export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: num
     if (stop()) return null;
     if (tryLock(attempt)) return now() - t0;
   }
+  stop(); // 루프 안의 stop()은 요청 전에만 돌아 마지막 요청의 답을 읽지 못한다
   return null;
 }
 
