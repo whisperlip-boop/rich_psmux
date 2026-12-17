@@ -2033,6 +2033,7 @@ function startLagProbe(): void {
  * ready 전에 동기로 기다린다(창이 없어 화면 영향 없음, 기다리는 사이 ready 처리가 먼저 돌지 않음).
  * 이전 실행이 정상이면 시도마다 second-instance를 받으므로 재시도에는 lockRetry 표시를 붙인다.
  * 정상인 실행은 <앱 데이터>/lock-ack-<이 실행의 pid>를 써서 답하고, 그 답을 보면 기다리지 않고 바로 끝낸다.
+ * 기동·종료 중인 실행은 busy로 답한다: 끝까지 기다리되, 못 얻어도 "응답 없음" 안내는 띄우지 않는다.
  */
 function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   const pid = process.pid;
@@ -2043,13 +2044,18 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
   const who = `argv ${argvSummary(process.argv, homedir())}, ppid ${process.ppid}`;
   let waited: number | null = null;
   let acked = false;
+  let busy = false;
   let retried = false;
   const ackSeen = ackCleared ? lockAckReader(dataDir, pid) : () => false;
   // 실패한 요청 뒤에도 잠금을 가진 것으로 보이면 Electron 동작이 예상과 다른 것: 다시 시도하지 않고 예전처럼 끝낸다(두 실행 방지)
   if (!app.hasSingleInstanceLock()) {
     try {
       const cell = new Int32Array(new SharedArrayBuffer(4));
-      waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n, pid }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS, () => (acked = ackSeen()));
+      waited = retryLock((n) => app.requestSingleInstanceLock({ lockRetry: n, pid }), (ms) => void Atomics.wait(cell, 0, 0, ms), Date.now, LOCK_RETRY_MS, LOCK_WAIT_MS, () => {
+        const a = ackSeen();
+        busy ||= a === 'busy';
+        return (acked = a === 'ok');
+      });
       retried = true;
     } catch (e) {
       log('warn', `startup: single-instance lock retry failed: ${errCode(e)}`);
@@ -2059,18 +2065,19 @@ function acquireSingleInstanceLock(): 'locked' | 'refused' | 'noAnswer' {
     log('info', `startup: single-instance lock obtained after ${waited} ms (the previous instance exited; ${who})`);
     return 'locked';
   }
-  const noAnswer = lockNoAnswer(retried, ackCleared, acked);
+  const noAnswer = lockNoAnswer(retried, ackCleared, acked || busy);
   clearLockAcks(dataDir, pid);
   // 로거는 모듈 맨 위에서 이미 준비됨. 이 줄이 없으면 잠금을 못 얻은 실행은 'logger ready' 뒤 아무 기록 없이 끝난다
-  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : noAnswer ? 'no answer, showing a notice before quitting' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
+  log('info', `startup: single-instance lock is held by a running instance; ${acked ? 'it answered' : busy ? 'it answered busy (starting or quitting)' : noAnswer ? 'no answer, showing a notice before quitting' : 'gave up'} after ${Date.now() - t0} ms, this launch quits (${who})`);
   return noAnswer ? 'noAnswer' : 'refused';
 }
 
 const ackLaunch = lockAckWriter(dataDir);
 app.on('second-instance', (_e, argv, cwd, data) => {
   const d = data as { lockRetry?: unknown; pid?: unknown } | null;
-  // 창이 떠 있고 종료 중이 아닐 때만 답한다. 끝나 가는 중이면 답하지 않아 거절된 실행이 잠금을 다시 시도한다
-  if (win && !quitting) ackLaunch(d?.pid);
+  // 창이 떠 있고 종료 중이 아닐 때만 받았다고 답한다. 기동·종료 중이면 busy로 답해 거절된 실행은 잠금을 계속 다시 시도하고,
+  // 끝내 못 얻어도 "응답 없음" 안내를 띄우지 않는다(이 처리가 돈다는 것 자체가 main이 멈추지 않았다는 뜻)
+  ackLaunch(d?.pid, !win || quitting);
   // 잠금 재시도가 보낸 반복 알림: 첫 알림에서 이미 기록하고 창을 앞으로 가져왔다
   if (d?.lockRetry) return;
   log('info', `second-instance: another launch was refused by the single-instance lock; focusing the window (argv ${argvSummary(argv, homedir())}, cwd ${argvSummary([cwd], homedir())})`);

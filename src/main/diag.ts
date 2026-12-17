@@ -288,7 +288,7 @@ export function retryLock(tryLock: (attempt: number) => boolean, sleep: (ms: num
  * Args:
  *   retried: 재시도가 돌았는지(hasSingleInstanceLock 가드를 지났고 retryLock이 던지지 않음).
  *   ackTrusted: 이 pid의 옛 확인 파일을 지웠는지.
- *   acked: 실행 중인 앱이 확인을 썼는지.
+ *   acked: 실행 중인 앱이 확인을 썼는지(busy 확인 포함: 기동·종료 중이어도 앱은 응답하고 있다).
  */
 export function lockNoAnswer(retried: boolean, ackTrusted: boolean, acked: boolean): boolean {
   return retried && ackTrusted && !acked;
@@ -299,18 +299,20 @@ const ackFile = (dir: string, pid: number): string => join(dir, `lock-ack-${pid}
 
 /**
  * 실행 중인 앱 쪽: 잠금에 거절된 실행에게 "받았다"를 알리는 확인 파일 쓰기(그 실행의 pid 이름, 내용도 pid).
+ * busy(창이 아직 없거나 종료 중)면 내용이 `<pid> busy`: 거절된 실행은 기다리기를 계속하되 "응답 없음" 안내는 띄우지 않는다.
  * 쓰기 실패는 처음 한 번만 기록하고, 그 실행은 예전처럼 재시도 끝까지 기다린다.
  *
  * Args:
  *   dir: 앱 데이터 폴더.
  */
-export function lockAckWriter(dir: string): (pid: unknown) => void {
+export function lockAckWriter(dir: string): (pid: unknown, busy?: boolean) => void {
   let warned = false;
-  return (pid) => {
+  return (pid, busy = false) => {
     // 다른 프로세스가 보낸 값이고 파일 이름이 된다: 양의 정수만 쓴다(1.1.2 이하는 pid를 보내지 않는다)
     if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return;
     try {
-      writeFileSync(ackFile(dir, pid as number), String(pid));
+      // 1.1.4 이하의 거절된 실행은 내용이 pid와 같을 때만 확인으로 보므로 busy는 예전처럼 끝까지 기다린다
+      writeFileSync(ackFile(dir, pid as number), busy ? `${pid} busy` : String(pid));
     } catch (e) {
       if (!warned) log('warn', `single-instance ack write failed: ${errCode(e)}`);
       warned = true;
@@ -319,24 +321,28 @@ export function lockAckWriter(dir: string): (pid: unknown) => void {
 }
 
 /**
- * 거절된 실행 쪽: 이 실행의 확인 파일이 있는지. 첫 요청 전에 clearLockAcks(dir, pid)로 지워 둬야 한다(pid 재사용으로 남은 옛 확인).
- * 파일 없음은 정상(아직 확인 전). 그 밖의 읽기 실패는 처음 한 번만 기록하고 false.
+ * 거절된 실행 쪽: 이 실행의 확인 파일 상태. 첫 요청 전에 clearLockAcks(dir, pid)로 지워 둬야 한다(pid 재사용으로 남은 옛 확인).
+ * 파일 없음은 정상(아직 확인 전). 그 밖의 읽기 실패는 처음 한 번만 기록하고 null.
  *
  * Args:
  *   dir: 앱 데이터 폴더.
  *   pid: 이 실행의 pid.
+ *
+ * Returns:
+ *   'ok'(창이 떠 있는 앱이 받음), 'busy'(앱은 응답하지만 기동·종료 중), 확인이 없거나 읽을 수 없으면 null.
  */
-export function lockAckReader(dir: string, pid: number): () => boolean {
+export function lockAckReader(dir: string, pid: number): () => 'ok' | 'busy' | null {
   let warned = false;
   return () => {
     try {
-      return readFileSync(ackFile(dir, pid), 'utf8').trim() === String(pid);
+      const s = readFileSync(ackFile(dir, pid), 'utf8').trim();
+      return s === String(pid) ? 'ok' : s === `${pid} busy` ? 'busy' : null;
     } catch (e) {
       if (!warned && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
         warned = true;
         log('warn', `single-instance ack read failed: ${errCode(e)}`);
       }
-      return false;
+      return null;
     }
   };
 }

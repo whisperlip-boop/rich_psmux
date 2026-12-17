@@ -214,13 +214,25 @@ describe('single-instance ack', () => {
   it('each refused launch sees only its own ack', () => {
     const write = lockAckWriter(dir);
     const seen = lockAckReader(dir, 4242);
-    expect(seen()).toBe(false); // 아직 없음(ENOENT)은 기록하지 않는다
+    expect(seen()).toBeNull(); // 아직 없음(ENOENT)은 기록하지 않는다
     write(1111); // 다른 실행의 확인
-    expect(seen()).toBe(false);
+    expect(seen()).toBeNull();
     write(4242);
     expect(readFileSync(ack(4242), 'utf8')).toBe('4242');
-    expect(seen()).toBe(true);
+    expect(seen()).toBe('ok');
     expect(logs).toEqual([]);
+  });
+
+  it('a starting or quitting instance answers busy; a later ready answer replaces it', () => {
+    const write = lockAckWriter(dir);
+    const seen = lockAckReader(dir, 4242);
+    write(4242, true);
+    expect(readFileSync(ack(4242), 'utf8')).toBe('4242 busy');
+    expect(seen()).toBe('busy');
+    write(4242);
+    expect(seen()).toBe('ok');
+    writeFileSync(ack(4242), '4242 b'); // 쓰는 도중 읽힌 조각은 확인이 아니다
+    expect(seen()).toBeNull();
   });
 
   it('two readers and one writer never starve each other, whatever the order', () => {
@@ -230,17 +242,17 @@ describe('single-instance ack', () => {
     // 두 실행의 요청이 엇갈려 들어와도(쓰기 A, 쓰기 B, 읽기 A, 쓰기 A, 읽기 B …) 각자 자기 확인을 본다
     write(100);
     write(200);
-    expect(a()).toBe(true);
+    expect(a()).toBe('ok');
     write(100);
-    expect(b()).toBe(true);
-    expect(a()).toBe(true);
+    expect(b()).toBe('ok');
+    expect(a()).toBe('ok');
   });
 
   it('a stale ack for this pid from before the launch is ignored once cleared', () => {
     writeFileSync(ack(4242), '4242'); // pid가 재사용된 예전 실행의 확인
     writeFileSync(ack(5555), '5555');
     expect(clearLockAcks(dir, 4242)).toBe(true);
-    expect(lockAckReader(dir, 4242)()).toBe(false);
+    expect(lockAckReader(dir, 4242)()).toBeNull();
     expect(existsSync(ack(5555))).toBe(true); // 다른 실행의 확인은 그대로
     expect(clearLockAcks(dir, 4242)).toBe(true); // 이미 없음은 성공, 기록 없음
     expect(logs).toEqual([]);
@@ -274,11 +286,11 @@ describe('single-instance ack', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it('an unreadable ack is false and logged once, with the error code only', () => {
+  it('an unreadable ack is null and logged once, with the error code only', () => {
     mkdirSync(ack(4242)); // 폴더라 읽을 수 없다
     const seen = lockAckReader(dir, 4242);
-    expect(seen()).toBe(false);
-    expect(seen()).toBe(false);
+    expect(seen()).toBeNull();
+    expect(seen()).toBeNull();
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatch(/^warn single-instance ack read failed: E[A-Z]+$/);
   });
