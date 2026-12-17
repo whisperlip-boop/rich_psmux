@@ -27,11 +27,15 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   window (`mergeWindow`, `src/shared/usage.ts:53`; cause in `docs/resume/rca-usage_2026-12-16_10-40-57.md`).
 - **Usage after a restart, known limit**: until the startup refresh succeeds, a stale statusline value can still show
   (the statusline writer does not merge; only the reader does).
-- **Lead pane width, known limits** (fixed in 1.1.4 by `reapplyNarrowed`, `src/main/psmux/sessionManager.ts`): a pane
-  shrunk only in height is not restored (width only, because of the N-1 rows quirk).
-- **Lead pane width nudge, known limit**: if the restoring resize-window after the cols-1 nudge fails on the last
-  attempt, the window stays one column narrow until the card size changes.
-- **Teammate left in the lead's window** after break-pane gave up keeps its split share and never gets its card size.
+- **Lead pane height** (done in 1.1.5): a pane shrunk only in height is restored too; N-1 rows still counts as the
+  wanted size (`needsReapply`, `src/main/psmux/panes.ts`).
+- **Lead pane width nudge** (done in 1.1.5): a failed restore after the cols-1 nudge is retried once in the same attempt
+  (`reapplyNarrowed`, `src/main/psmux/sessionManager.ts`). Known limit: if that retry fails too on the last attempt of
+  the episode, the window stays one column narrow until the card size changes.
+- **Teammate left in the lead's window** (done in 1.1.5): after 3 failed break-panes it is retried every 30 s
+  (`BREAK_RETRY_MS`, `refreshOnce`), so it gets its card size once a break succeeds. Retry failures after giving up are
+  not logged; the success line is.
+- **Width re-apply episode counter** (test added in 1.1.5): `tests/unit/pane-reapply.test.ts`.
 - **Lines printed while the lead pane was narrow** stay wrapped (Claude Code hard-wraps them); only new output is wide.
 - **Usage record with one window**: a record that holds only one window blanks the other row (as before 1.1.4).
 - **Wording review** (R8, done in 1.1.4): fil, es-419, ml, gu.
@@ -41,9 +45,14 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   masked (`src/main/logger.ts:34` matches only the encoded long name).
 - **Log mask, known limit**: the URL-encoded form of the profile path with encoded separators (`C:%5CUsers%5C<name>`)
   is not masked (`src/main/logger.ts:21` homeMask).
-- **No-answer notice, false positive**: the notice also shows when the running instance is still starting (no window
-  yet, so no ack) or takes more than 8 s to exit (`src/main/index.ts:2062`). A "busy" ack from the running instance
-  would tell these apart.
+- **No-answer notice, false positive** (done in 1.1.5): a running instance with no window yet or quitting answers with
+  a "busy" ack (`<pid> busy` in `lock-ack-<pid>`, `lockAckWriter`, `src/main/diag.ts`); the refused launch keeps waiting
+  and quits without the notice if the lock does not free. Not verified on a live app: whether Electron delivers
+  `second-instance` before `ready` (if not, a launch during that early part of startup still gets the notice).
+  A 1.1.4 launch refused by a 1.1.5 instance treats the busy ack as no answer, as before.
+- **Approval reminder after a restarted wait** (done in 1.1.5): the wait start time no longer moves on follow-up records
+  of the same wait (`applyHookRecord`), so a wait that ends and restarts inside one hook batch is a new wait in the
+  renderer (`agentEvents`, `src/renderer/tabs.ts`): new approval notice and a new 5 min reminder timer.
 - **Diagnostics secret mask, known limit**: a quoted value with spaces (`password: "two words"`) is redacted only up
   to the first space (`secretMask`, `src/main/diag.ts:206`).
 - **Export and log masks, accepted edges** (gate3 final review): the export's head-line cut keeps made-up shapes the
