@@ -122,6 +122,8 @@ const TEAM_POLL_SETTLED_MS = 10000;
 const MAX_PANE_OP_ATTEMPTS = 3;
 /** dead 칸 정리 실패 시 재시도 간격(매 2초 무한 반복 방지). */
 const DEAD_RETRY_MS = 30000;
+/** 창 분리를 MAX_PANE_OP_ATTEMPTS번 실패한 칸을 다시 시도하는 간격(포기한 채면 리드 창에 남은 팀원 칸이 카드 크기를 끝내 못 받음). */
+const BREAK_RETRY_MS = 30000;
 const HOOK_POLL_MS = 700;
 /** captureText 시간 제한·돌려줄 최대 줄 수. */
 const CAPTURE_TIMEOUT_MS = 2000;
@@ -177,6 +179,8 @@ export class TabSession extends EventEmitter {
   /** 칸 목록을 한 번이라도 반영했는지(붙기 직후 첫 목록 구분). */
   private listedOnce = false;
   private deadRetryAt = new Map<string, number>();
+  /** 창 분리를 포기한 칸의 다음 시도 시각. */
+  private breakRetryAt = new Map<string, number>();
   private lastTeamPoll = 0;
   private timers: NodeJS.Timeout[] = [];
   private refreshTimer: NodeJS.Timeout | null = null;
@@ -806,11 +810,14 @@ export class TabSession extends EventEmitter {
     // 창을 같이 쓰는 칸은 크기 재적용 구간을 새로 센다(분리 전 목록 기준: 분리 뒤 목록에서는 보이지 않음)
     for (const x of list) if (x.windowPanes > 1) this.paneOpFailures.delete(`size ${x.paneId}`);
     // 칸 = 창 1개. 리드 창을 나눠 생긴 팀원 칸은 자기 창으로 옮긴다
-    const toBreak = panesToBreak(list, lead).filter((id) => this.canRetry(`break ${id}`));
+    const breakNow = Date.now();
+    const toBreak = panesToBreak(list, lead).filter((id) => this.canRetry(`break ${id}`) || breakNow >= (this.breakRetryAt.get(id) ?? Infinity));
     if (toBreak.length) {
       for (const id of toBreak) {
         const b = await this.cmd(`break-pane -d -s ${id}`);
         this.notePaneOp(`break ${id}`, b.ok, `break-pane ${id}`, b.lines);
+        if (this.canRetry(`break ${id}`)) this.breakRetryAt.delete(id);
+        else this.breakRetryAt.set(id, Date.now() + BREAK_RETRY_MS);
       }
       const r2 = await this.cmd(`list-panes -s -t ${this.session} -F ${LIST_PANES_FORMAT}`);
       const l2 = r2.ok ? parseListPanes(r2.lines) : [];
@@ -827,6 +834,7 @@ export class TabSession extends EventEmitter {
       this.quietUntil.delete(id);
       this.lastArrival.delete(id);
       this.deadRetryAt.delete(id);
+      this.breakRetryAt.delete(id);
       this.paneOpFailures.delete(`size ${id}`);
       this.paneOpFailures.delete(`break ${id}`);
       this.working.delete(id);
@@ -918,7 +926,8 @@ export class TabSession extends EventEmitter {
     }
     const n = (this.paneOpFailures.get(op) ?? 0) + 1;
     this.paneOpFailures.set(op, n);
-    log('warn', `[${this.session}] ${what} failed (${n}/${MAX_PANE_OP_ATTEMPTS}${n >= MAX_PANE_OP_ATTEMPTS ? ', giving up' : ''}): ${lines.join(' ').slice(0, 200)}`);
+    // 포기한 뒤의 느린 재시도(BREAK_RETRY_MS) 실패는 기록하지 않는다(성공하면 위의 ok 줄)
+    if (n <= MAX_PANE_OP_ATTEMPTS) log('warn', `[${this.session}] ${what} failed (${n}/${MAX_PANE_OP_ATTEMPTS}${n >= MAX_PANE_OP_ATTEMPTS ? `, giving up; retry every ${BREAK_RETRY_MS / 1000}s` : ''}): ${lines.join(' ').slice(0, 200)}`);
   }
 
   /**
@@ -937,7 +946,7 @@ export class TabSession extends EventEmitter {
   }
 
   /**
-   * 창에 혼자 남았는데 폭이 카드가 원한 폭과 다른 칸에 크기를 다시 적용한다(팀원이 리드 창을 나눴다가 떠난 뒤 등).
+   * 창에 혼자 남았는데 크기가 카드가 원한 크기와 다른 칸에 크기를 다시 적용한다(팀원이 리드 창을 나눴다가 떠난 뒤 등, 기준은 needsReapply).
    * 구간(카드 크기 변경 또는 창을 같이 쓰는 칸으로 보인 뒤부터)마다 성공 여부와 관계없이 최대 MAX_PANE_OP_ATTEMPTS번:
    * 다시 적용할 때마다 무언가 칸을 또 좁히더라도 2초마다 끝없이 반복하지 않는다.
    */
@@ -949,18 +958,20 @@ export class TabSession extends EventEmitter {
       if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
       let got = await this.applySize(p.paneId);
       let step = 'resize-window';
-      // psmux가 혼자 남은 칸을 창 폭으로 넓히지 않고 같은 크기 resize-window를 무시할 때 대비: 한 열 줄였다 되돌린다
+      // psmux가 혼자 남은 칸을 창 크기로 넓히지 않고 같은 크기 resize-window를 무시할 때 대비: 한 열 줄였다 되돌린다
       // (resize-pane -x는 psmux에서 동작하지 않음, README 실측 표)
-      if (got && got.width !== want.cols && this.desired.get(p.paneId) === want) {
+      if (got && needsReapply(got, want) && this.desired.get(p.paneId) === want) {
         await this.cmd(`resize-window -t ${got.windowId} -x ${want.cols - 1} -y ${want.rows}`);
         got = await this.applySize(p.paneId);
+        // 되돌리기가 실패해 한 열 좁은 채면 한 번 더 되돌린다(구간의 마지막 시도면 카드 크기가 바뀔 때까지 좁은 채 남음)
+        if (got?.width === want.cols - 1 && this.desired.get(p.paneId) === want) got = await this.applySize(p.paneId);
         step = 'resize-window nudge';
       }
       // 크기 응답이 없었거나(연결 끊김·시간 초과) 그 사이 카드 크기가 바뀌었으면 시도로 세지 않는다
       if (!got || this.desired.get(p.paneId) !== want) continue;
       const n = (this.paneOpFailures.get(op) ?? 0) + 1;
       this.paneOpFailures.set(op, n);
-      const fixed = got.width === want.cols;
+      const fixed = !needsReapply(got, want);
       const end = n >= MAX_PANE_OP_ATTEMPTS ? (fixed ? ', limit reached' : ', giving up') : '';
       log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId} (${n}/${MAX_PANE_OP_ATTEMPTS}): ${p.width}x${p.height} want ${want.cols}x${want.rows}, ${fixed ? `fixed by ${step}` : `still ${got.width}x${got.height}`}${end}`);
     }
