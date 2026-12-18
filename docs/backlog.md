@@ -8,6 +8,16 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
 - **Window loss of 2026-12-14** (R1, waiting): find the cause from the 1.1.3 diagnostics (app.log lines, local crash
   dumps, hang-watch lines) before changing any behaviour. 1.1.5 adds one warn line per sync file I/O call over 1 s
   (`slow sync file I/O: app log|hook events took N ms (file N bytes)`, `slowIoNote`, `src/main/logger.ts`).
+  1.1.6 makes those two async (`log()` queues, one append at a time, `flushLogSync` on the quit paths; `pollHooks`
+  reads with one read per tab in flight); their notes now say `slow async file I/O: app log|hook events took N ms` and
+  are not main-thread blocks. The remaining timer and per-event sync sites stay sync but carry their own label: `running list:
+  session metas`, `detached list: meta folder`, `detached list: metas and conversation probe`, `conversation file
+  check`, `projects .jsonl scan`, `history index save`, `ui state save`, `history meta save`, `[<session>] meta save`, `label cache save`,
+  `notification icon check`, `addon file check`, `lock ack write`. Known limit: lines queued at a hard kill or native
+  crash are lost (the hang-watch worker still writes its own lines); a batch already being written at quit can land
+  after the lines `flushLogSync` writes, or be lost if the process ends first. A stalled hook read holds that tab's
+  input chain (`typeText` and queued input wait for the read in flight), so file-drop text and later card input for
+  that tab wait until the disk answers; 1.1.5 froze the whole window in the same case.
 - **Launch against a hung instance** (R2a done in 1.1.4): the refused launch shows a "not responding" notice and
   quits; nothing is killed (`acquireSingleInstanceLock`, `lockNoAnswer`, `src/main/index.ts:2062`). Still open: any
   automatic handling of the hung instance, not without knowing what it does to the running sessions.
