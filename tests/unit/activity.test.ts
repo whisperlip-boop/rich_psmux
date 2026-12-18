@@ -273,7 +273,7 @@ describe('TabSession: 추가 hook·hooks 이벤트·화면 캡처', () => {
     expect(cmd(fake(true))).toMatch(/" --tool-use-id$/);
   });
 
-  it("'hooks'는 듣는 곳이 있을 때만, 칸을 찾은 기록만", () => {
+  it("'hooks'는 듣는 곳이 있을 때만, 칸을 찾은 기록만", async () => {
     const { s, raw } = fake();
     raw.leadPaneId = '%0';
     const file = raw.hookEventsFile as string;
@@ -281,7 +281,7 @@ describe('TabSession: 추가 hook·hooks 이벤트·화면 캡처', () => {
     writeFileSync(file, `${line({ t: 1, event: 'PreToolUse', pane: '%2', sid: 'x', toolName: 'Read', toolUseId: 'toolu_1' })}\n${line({ t: 2, event: 'Stop' })}\n`);
     const got: unknown[] = [];
     s.on('hooks', (items: unknown) => got.push(items));
-    (raw.pollHooks as () => void).call(s);
+    await (raw.pollHooks as () => Promise<void>).call(s);
     expect(got).toEqual([[{ rec: expect.objectContaining({ event: 'PreToolUse', toolUseId: 'toolu_1' }), pane: '%2' }]]);
   });
 

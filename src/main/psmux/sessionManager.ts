@@ -3,7 +3,8 @@
 
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { isPlainLeadCommand, pwshQuote } from '../../shared/agents';
@@ -171,6 +172,8 @@ export class TabSession extends EventEmitter {
   private working = new Set<string>();
   private hook: HookState = emptyHookState();
   private hookOffset = 0;
+  /** 진행 중인 hook 읽기(탭당 하나). 주기 회차는 이것이 있으면 새로 읽지 않는다. */
+  private hookReading: Promise<void> | null = null;
   // 순번(firstSeq·lastSeq)은 진단용 추가 인자(앱은 쓰지 않음, 통합 테스트가 재동기화 순서 추적에 사용)
   private readonly out = new OutputBatcher((pane, data, firstSeq, lastSeq) => this.emit('output', pane, data, firstSeq, lastSeq));
   private paneOpFailures = new Map<string, number>();
@@ -371,7 +374,7 @@ export class TabSession extends EventEmitter {
     this.timers.push(setInterval(() => this.scheduleRefresh(0), POLL_MS));
     this.timers.push(setInterval(() => void this.pollTeam(), TEAM_POLL_MS));
     this.timers.push(setInterval(() => this.updateWorking(), 500));
-    if (this.opts.hookCommand) this.timers.push(setInterval(() => this.pollHooks(), HOOK_POLL_MS));
+    if (this.opts.hookCommand) this.timers.push(setInterval(() => void this.pollHooks(), HOOK_POLL_MS));
   }
 
   /**
@@ -1029,15 +1032,14 @@ export class TabSession extends EventEmitter {
    * 카드 입력과 같은 체인을 써서 다른 입력의 본문과 Enter 사이에 끼지 않는다. 승인 대기 중인 칸은 글자가 선택지로 읽힐 수 있어 거부한다.
    */
   async typeText(pane: string, text: string): Promise<boolean> {
-    // 승인 대기는 700ms 주기 hook 읽기로만 알 수 있어, 방금 뜬 승인 프롬프트를 놓치지 않게 확인 전에 새 기록을 바로 읽는다(동기·새로 붙은 줄만)
-    const blocked = (): boolean => {
-      if (this.terminating) return true;
-      if (this.opts.hookCommand) this.pollHooks();
-      return this.hook.waiting[pane] !== undefined;
-    };
-    if (!isTypeableLine(text) || blocked()) return false;
+    const blocked = (): boolean => this.terminating || this.hook.waiting[pane] !== undefined;
+    // 바깥 확인은 동기로 바로 체인에 넣는다(뒤에 온 입력에 앞지르지 않게). 승인 대기는 기억한 값이 이미 끝났을 수 있어 새로 읽은 뒤 체인 안에서만 본다
+    if (!isTypeableLine(text) || this.terminating) return false;
     return this.enqueue(async () => {
-      // 앞 입력을 기다리는 사이 승인 프롬프트가 떴거나 종료가 시작됐을 수 있어 보내기 직전에 다시 확인
+      // 앞 입력을 기다리는 사이 승인 프롬프트가 떴거나 종료가 시작됐을 수 있어 보내기 직전에 다시 확인.
+      // 승인 대기는 700ms 주기 hook 읽기로만 알 수 있어 방금 뜬 승인 프롬프트를 놓치지 않게 새 기록을 먼저 읽는다(새로 붙은 줄만).
+      // 읽기는 체인 안에서 기다린다: 밖에서 기다리면 뒤에 온 입력이 이 입력을 앞지른다
+      if (this.opts.hookCommand && !this.terminating) await this.pollHooksFresh();
       if (blocked() || !this.panes.has(pane)) return false;
       log('info', `[${this.session}] type -> ${pane} (${text.length} chars, no submit)`);
       return this.runCommands(literalCommands(pane, text));
@@ -1229,24 +1231,38 @@ export class TabSession extends EventEmitter {
     }
   }
 
-  private pollHooks(): void {
+  /** hook 기록 읽기. 읽기가 진행 중이면 새로 시작하지 않고 그 읽기를 돌려준다(겹친 회차가 같은 기록을 두 번 적용하지 않게). Never rejects. */
+  private pollHooks(): Promise<void> {
+    if (this.hookReading) return this.hookReading;
+    const run = this.readHooks().catch((e: unknown) => log('warn', `[${this.session}] hook events: ${errMsg(e)}`)).finally(() => { this.hookReading = null; });
+    this.hookReading = run;
+    return run;
+  }
+
+  /** 지금 이후에 시작한 읽기를 기다린다: 진행 중인 읽기는 방금 붙은 기록 전에 크기를 봤을 수 있어 끝난 뒤 한 번 더 읽는다. */
+  private async pollHooksFresh(): Promise<void> {
+    if (this.hookReading) await this.hookReading;
+    await this.pollHooks();
+  }
+
+  private async readHooks(): Promise<void> {
     const t0 = Date.now();
     let size = 0;
-    try { size = statSync(this.hookEventsFile).size; } catch { return; }
-    // stat·open·read 시간(진단, 호출당 한 줄)
+    try { size = (await stat(this.hookEventsFile)).size; } catch { return; }
+    // stat·open·read 시간(진단, 호출당 한 줄). 비동기라 main을 막지 않으므로 동기 경고와 구분한다
     const noteSlow = (): void => {
-      const note = slowIoNote('hook events', Date.now() - t0, size);
+      const note = slowIoNote('hook events', Date.now() - t0, size, 'async');
       if (note) log('warn', `[${this.session}] ${note}`);
     };
     if (size < this.hookOffset) this.hookOffset = 0;
     if (size === this.hookOffset) return noteSlow();
     let text = '';
-    let fd: number | null = null;
+    let fh: FileHandle | null = null;
     try {
-      fd = openSync(this.hookEventsFile, 'r');
+      fh = await open(this.hookEventsFile, 'r');
       const buf = Buffer.alloc(size - this.hookOffset);
-      const n = readSync(fd, buf, 0, buf.length, this.hookOffset);
-      const lastNl = buf.subarray(0, n).lastIndexOf(0x0a);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, this.hookOffset);
+      const lastNl = buf.subarray(0, bytesRead).lastIndexOf(0x0a);
       if (lastNl < 0) return;
       text = buf.subarray(0, lastNl + 1).toString('utf8');
       this.hookOffset += lastNl + 1;
@@ -1254,11 +1270,13 @@ export class TabSession extends EventEmitter {
       log('warn', `[${this.session}] hook events read failed: ${errMsg(e)}`);
       return;
     } finally {
-      if (fd !== null) closeSync(fd);
+      await fh?.close().catch(() => undefined);
       noteSlow();
     }
+    // 읽는 사이 분리·종료됐으면 닫힌 탭 상태를 다시 보내지 않는다(동기 읽기일 때는 타이머 정리 뒤 읽기가 없었다)
+    if (this.closing) return;
     const recs = text.split('\n').map(parseHookLine).filter((r): r is HookRecord => r !== null);
-    // 로그 기록은 동기라 복원 때 수천 건을 재생하면 메인 프로세스가 멈춘다 → 큰 묶음은 요약 한 줄만
+    // 복원 때 수천 건을 재생하면 기록마다 한 줄은 로그만 키운다 → 큰 묶음은 요약 한 줄만
     const perRecordLog = recs.length <= HOOK_LOG_PER_RECORD_MAX;
     let touched = false;
     let leadStarted = false;
@@ -1362,7 +1380,7 @@ export class TabSession extends EventEmitter {
     // 탭 없이 막 붙어 바로 종료하는 경우(히스토리 "세션 종료…")는 칸 목록·승인 대기 기록을 아직 읽지 않았으므로 먼저 맞춘다
     if (this.client && this.panes.size === 0) {
       await this.refresh();
-      if (this.opts.hookCommand) this.pollHooks();
+      if (this.opts.hookCommand) await this.pollHooksFresh();
     }
     let requested = false;
     const lead = this.leadPaneId;
