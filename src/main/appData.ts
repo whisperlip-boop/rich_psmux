@@ -128,20 +128,34 @@ export function removeSessionFiles(dataDir: string, session: string): void {
   if (removed.length) log('info', `[${session}] app files removed: ${removed.join(', ')}`);
 }
 
+/** 원자적 저장의 임시 파일 이름(이 실행 전용: <file>.<pid>.tmp). 앱의 다른 원자적 저장도 같이 쓴다. */
+export function tmpFor(file: string): string {
+  return `${file}.${process.pid}.tmp`;
+}
+
+/** 실패한 저장의 임시 파일을 지운다(pid마다 이름이 달라 남기면 쌓인다). 지우기 실패는 무시. */
+export function dropTmp(tmp: string): void {
+  try {
+    rmSync(tmp, { force: true });
+  } catch { /* 다음 같은 pid의 저장이 덮어쓴다 */ }
+}
+
 /** JSON을 임시 파일 → rename으로 저장한다. 실패는 warn 로그만(what = 로그용 작업 이름). */
 export function writeJsonAtomic(file: string, value: unknown, what: string): void {
   // 동기 I/O 시간 진단(main을 막는 구간 그대로: JSON 만들기 포함). ui state save·세션 meta save 등 작업 이름별로 남는다
   const t0 = Date.now();
   let bytes = 0;
+  // 실행마다 다른 임시 파일: 종료가 늦어진 이전 실행과 새 실행이 같이 저장해도 서로의 임시 파일을 덮지 않는다
+  const tmp = tmpFor(file);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
     const text = JSON.stringify(value, null, 2);
     bytes = Buffer.byteLength(text);
     writeFileSync(tmp, text);
     renameSync(tmp, file);
   } catch (e) {
     log('warn', `${what} failed: ${errMsg(e)}`);
+    dropTmp(tmp);
   }
   const note = slowIoNote(what, Date.now() - t0, bytes);
   if (note) log('warn', note);
@@ -264,9 +278,13 @@ export class UiStateStore {
     this.schedule();
   }
 
-  /** 대기 중인 저장을 바로 쓴다(앱 종료 시). */
+  /**
+   * 대기 중인 저장을 바로 쓴다(앱 종료 시·타이머). 대기 중인 저장이 없으면 쓰지 않는다: 종료가 늦어지는 사이 잠금을 넘겨받은
+   * 새 실행이 쓴 파일을 이 실행의 같은 값으로 덮지 않게.
+   */
   flush(): void {
-    if (this.timer) clearTimeout(this.timer);
+    if (!this.timer) return;
+    clearTimeout(this.timer);
     this.timer = null;
     writeJsonAtomic(this.file, { ...this.cur, plainSessions: this.plainSessions }, 'ui state save');
   }

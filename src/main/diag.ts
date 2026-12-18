@@ -100,8 +100,25 @@ export function noteRunStart(file: string, pid: number, version: string, started
   }
 }
 
-/** 정상 종료(will-quit) 때 표지를 지운다. 실패는 기록만. */
-export function clearRunMarker(file: string): void {
+/**
+ * 정상 종료(before-quit·will-quit·session-end) 때 이 실행이 쓴 표지만 지운다. 종료가 늦어지는 사이 잠금을 넘겨받은 새 실행의
+ * 표지를 지우지 않게 pid를 본다(지우면 그 다음 기동이 비정상 종료를 놓침). 못 읽거나 깨진 표지는 예전처럼 지운다. 실패는 기록만.
+ *
+ * Args:
+ *   file: 표지 경로.
+ *   pid: 이 실행의 pid.
+ */
+export function clearRunMarker(file: string, pid: number): void {
+  let owner = NaN;
+  try {
+    owner = Number((JSON.parse(readFileSync(file, 'utf8')) as { pid?: unknown }).pid);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+  }
+  if (Number.isFinite(owner) && owner !== pid) {
+    log('info', `run marker kept (written by pid ${owner}, not this instance)`);
+    return;
+  }
   try {
     unlinkSync(file);
   } catch (e) {

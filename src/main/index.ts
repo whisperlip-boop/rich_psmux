@@ -186,6 +186,8 @@ const AUTO = {
   /** 파일 선택 창 대신 쓸 경로('|' 구분) / 폴더 추가 선택 창 대신 쓸 폴더. 네이티브 창은 자동화로 조작할 수 없어서. */
   pickFiles: devEnv.CTD_TEST_PICK_FILES,
   pickDir: devEnv.CTD_TEST_PICK_DIR,
+  /** 종료 정리(잠금을 놓은 뒤 파일 작업 전)를 이만큼(ms, 최대 60 s) 동기로 멈춘다: 느린 디스크에서 종료가 늦어질 때의 재실행 검증용. */
+  quitStallMs: Math.min(60_000, Math.max(0, Number(devEnv.CTD_TEST_QUIT_STALL_MS) || 0)),
 };
 
 // 추가 기능(최대 1개, ADR-0001). 스킴은 ready 전에만 등록할 수 있어 여기서 바로 찾고, 있을 때만 등록한다(없으면 v1.0.5와 같음).
@@ -1976,7 +1978,7 @@ function createWindow(): void {
   });
   // Windows 종료·로그오프는 will-quit을 건너뛴다: 비정상 종료로 기록되지 않게 여기서도 표지를 지운다
   win.on('session-end', () => {
-    clearRunMarker(RUN_MARKER);
+    if (!markerCleared) clearRunMarker(RUN_MARKER, process.pid);
     flushLogSync();
   });
   if (AUTO.folder) win.webContents.once('did-finish-load', () => void runAuto());
@@ -2152,7 +2154,8 @@ if (lockResult === 'refused') {
     noteRunStart(RUN_MARKER, process.pid, app.getVersion(), new Date(Date.now() - process.uptime() * 1000));
     // 정상 종료 경로. 잠금을 못 얻은 실행이 실행 중인 앱의 표지를 지우지 않게 ready 뒤에만 건다.
     // 외부 강제 종료는 여기 오지 않아 다음 실행에서 경고가 남는다(OS 종료·로그오프는 창의 session-end에서 지움)
-    app.on('will-quit', () => clearRunMarker(RUN_MARKER));
+    // before-quit에서 이미 지웠으면 다시 읽고 지우지 않는다(그 사이 잠금을 얻은 새 실행의 표지를 건드리지 않게)
+    app.on('will-quit', () => { if (!markerCleared) clearRunMarker(RUN_MARKER, process.pid); });
     startLagProbe();
     // 시스템 로케일은 ready 뒤에만 정확하다. IPC·창보다 먼저 정해 첫 메시지부터 이 언어로 만든다
     setLang(effectiveLang());
@@ -2186,9 +2189,18 @@ let quitAt = 0;
 const autoTabs = new Set<string>();
 /** 업데이트 실행 중 종료: 현재 단계 프로세스를 끝내는 처리를 한 번만 한다. */
 let updateQuitHandled = false;
+/** 종료 정리를 이미 했는지(업데이트 실행 중 종료는 quitting만 먼저 켜고 정리는 다시 온 before-quit에서 한다). */
+let quitCleaned = false;
+/** before-quit에서 실행 표지를 지웠는지(will-quit·session-end는 다시 지우지 않는다). */
+let markerCleared = false;
 app.on('before-quit', (e) => {
   // 잠금을 못 얻은 실행은 아무것도 시작하지 않았다. 정리(특히 uiStore.flush)를 하면 실행 중인 앱의 화면 상태를 옛 값으로 덮어쓴다
   if (lockResult !== 'locked') return;
+  // 업데이트 단계를 끝내는 동안에도 거절된 재실행에 busy로 답하게 먼저 켠다
+  if (!quitting) {
+    quitting = true;
+    quitAt = Date.now();
+  }
   if (updates.running && !updateQuitHandled) {
     // 숨은 winget·claude 자식 프로세스를 남기지 않게 중지와 같은 방식으로 끝낸 뒤(최대 수 초) 다시 종료
     updateQuitHandled = true;
@@ -2197,16 +2209,16 @@ app.on('before-quit', (e) => {
     void updates.shutdown().finally(() => app.quit());
     return;
   }
-  if (quitting) return;
-  quitting = true;
-  quitAt = Date.now();
+  if (quitCleaned) return;
+  quitCleaned = true;
   keepAwake.release();
   if (contentToken) contentToken.cancelled = true;
-  indexer.stop();
   usage.stop();
-  uiStore.flush();
   const autoList = [...tabs.values()].filter((t) => autoTabs.has(t.tabId));
   if (AUTO.killOnQuit && autoList.length) {
+    // 세션을 끝내는 동안은 잠금을 쥐고 있는다(새 실행이 끝나 가는 세션을 복원하지 않게)
+    indexer.stop();
+    uiStore.flush();
     // 검증 자동화에서 이번 실행이 만든 ctd- 세션만 정리(복원한 세션은 분리만)
     // Claude가 팀 폴더 등을 스스로 정리하도록 /exit 후 잠시 기다렸다가 세션 종료
     e.preventDefault();
@@ -2218,9 +2230,23 @@ app.on('before-quit', (e) => {
       .finally(() => app.quit());
     return;
   }
+  // 연결부터 끊는다: 메모리 작업뿐(stdin 닫기 요청·타이머 정리, 파일·프로세스 대기 없음)이라 잠금을 놓기 전에 해도 멈추지 않고,
+  // 잠금을 넘겨받은 새 실행과 같은 세션에 -CC 클라이언트 둘이 붙는 시간을 줄인다
   for (const t of tabs.values()) t.detach();
   // 히스토리 "세션 끊기…" 중이던 탭 없는 연결도 끊는다(-CC 프로세스가 남지 않게, 세션은 다음 실행 때 다시 보임)
   for (const j of stopping.values()) j.conn?.detach();
+  // 아래 동기 파일 작업(화면 상태·히스토리 캐시 저장)이 느린 디스크에서 멈춰도 재실행이 바로 잠금을 얻어 창을 띄우게 지금 놓는다.
+  // 표지를 먼저 지워 새 실행이 이 실행을 비정상 종료로 기록하지 않게 한다(새 실행이 쓴 표지는 pid가 달라 will-quit이 지우지 않음)
+  clearRunMarker(RUN_MARKER, process.pid);
+  markerCleared = true;
+  app.releaseSingleInstanceLock();
+  log('info', 'quit: single-instance lock released');
+  if (AUTO.quitStallMs) {
+    log('info', `quit: test stall ${AUTO.quitStallMs} ms (CTD_TEST_QUIT_STALL_MS)`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AUTO.quitStallMs);
+  }
+  indexer.stop();
+  uiStore.flush();
 });
 app.on('window-all-closed', () => app.quit());
 // 로그 쓰기는 비동기라 종료 경로에서 남은 줄을 동기로 쓴다. 잠금을 못 얻은 실행도 거친다(ready 뒤에만 거는 will-quit과 따로)

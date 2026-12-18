@@ -96,9 +96,22 @@ describe('run marker', () => {
     noteRunStart(file, 11, '1.1.3', t0);
     expect(logs).toEqual([]);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ pid: 11, version: '1.1.3', startedAt: t0.toISOString() });
-    clearRunMarker(file);
+    clearRunMarker(file, 11);
     expect(existsSync(file)).toBe(false);
     noteRunStart(file, 12, '1.1.3', t0);
+    expect(logs).toEqual([]);
+  });
+
+  it('R3: clear deletes only a marker written by the given pid (a relaunched instance keeps its marker)', () => {
+    noteRunStart(file, 22, '1.1.7', t0);
+    clearRunMarker(file, 11); // 늦게 끝난 이전 실행(pid 11)의 will-quit
+    expect(JSON.parse(readFileSync(file, 'utf8')).pid).toBe(22);
+    expect(logs).toEqual(['info run marker kept (written by pid 22, not this instance)']);
+    // 새 실행이 다음에 기동해도 거짓 "clean quit 없음" 줄이 없다
+    clearRunMarker(file, 22);
+    expect(existsSync(file)).toBe(false);
+    logs.length = 0;
+    noteRunStart(file, 33, '1.1.7', t0);
     expect(logs).toEqual([]);
   });
 
@@ -119,9 +132,9 @@ describe('run marker', () => {
     const bad = join(dir, 'as-dir');
     mkdirSync(bad);
     expect(() => noteRunStart(bad, 44, '1.1.3', t0)).not.toThrow();
-    expect(() => clearRunMarker(bad)).not.toThrow();
+    expect(() => clearRunMarker(bad, 44)).not.toThrow();
     expect(logs.map((l) => l.split(':')[0])).toEqual(['warn run marker read failed', 'warn run marker write failed', 'warn run marker delete failed']);
-    clearRunMarker(join(dir, 'missing.json'));
+    clearRunMarker(join(dir, 'missing.json'), 44);
     expect(logs).toHaveLength(3);
   });
 });

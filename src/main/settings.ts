@@ -6,6 +6,7 @@ import { dirname, win32 } from 'node:path';
 import type { EditableSettings, KeepAwakeMode, SettingsErrors, ThemeMode } from '../shared/api';
 import { isAbsoluteWinPath } from '../shared/attach';
 import { isLang, tr, type Lang } from '../shared/i18n';
+import { dropTmp, tmpFor } from './appData';
 import { errMsg, log } from './logger';
 import { probeDir, probeExecutable, unreachableReason, type PathProbe } from './psmux/env';
 
@@ -304,13 +305,14 @@ export class SettingsStore {
   /** 일부 값을 바꾸고 원자적으로 저장(임시 파일 → rename). */
   update(patch: Partial<Settings>): Settings {
     this.cur = normalizeSettings({ ...this.cur, ...patch });
+    const tmp = tmpFor(this.file);
     try {
       mkdirSync(dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
       writeFileSync(tmp, JSON.stringify(diffFromDefaults(this.cur), null, 2));
       renameSync(tmp, this.file);
     } catch (e) {
       log('error', `settings save failed: ${errMsg(e)}`);
+      dropTmp(tmp);
     }
     return this.get();
   }

@@ -1,6 +1,6 @@
 // 히스토리 항목 메뉴(이름·보관·휴지통), 로그아웃·로그인, 사용량 영역 항상 표시.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -448,6 +448,21 @@ describe('사이드바 폭 조절', () => {
     expect(clampSidebarWidth(9999)).toBe(480);
     expect(clampSidebarWidth(321.6)).toBe(322);
     for (const bad of [null, undefined, '300', Number.NaN, Number.POSITIVE_INFINITY, {}]) expect(clampSidebarWidth(bad)).toBe(240);
+  });
+
+  it('F2: 대기 중인 저장이 없으면 flush는 쓰지 않는다(종료가 늦어진 이전 실행이 새 실행의 파일을 덮지 않게)', async () => {
+    const { UiStateStore } = await import('../../src/main/appData');
+    const f = join(tmp, 'ui3', 'ui-state.json');
+    const s = new UiStateStore(f);
+    s.flush();
+    expect(existsSync(f)).toBe(false);
+    s.setSidebarCollapsed(true);
+    s.flush();
+    expect(JSON.parse(readFileSync(f, 'utf8')).sidebarCollapsed).toBe(true);
+    const newer = JSON.stringify({ sidebarCollapsed: false, sidebarWidth: 300 }); // 새 실행이 쓴 파일
+    writeFileSync(f, newer);
+    s.flush();
+    expect(readFileSync(f, 'utf8')).toBe(newer);
   });
 
   it('ui-state.json: 숫자만 저장(범위 밖은 잘라서), 읽을 때도 다시 자름', async () => {

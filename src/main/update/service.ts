@@ -7,6 +7,7 @@ import { accessSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 
 import type { UpdateFailReason, UpdateItemId, UpdateReleaseId, UpdateRowDto, UpdateRunDto, UpdateStartDto, UpdateStateDto, UpdateStepId } from '../../shared/api';
+import { dropTmp, tmpFor } from '../appData';
 import { claudeInvocation, runClaude } from '../auth';
 import { killProcessTree } from '../history/procKill';
 import { errMsg, log } from '../logger';
@@ -511,13 +512,14 @@ export class UpdateService {
   private writeCache(): void {
     if (this.checkedAt === null) return;
     const data: CacheFile = { v: 1, checkedAt: this.checkedAt, appVersion: this.deps.appVersion, rows: this.rows };
+    const tmp = tmpFor(this.deps.cacheFile);
     try {
       mkdirSync(dirname(this.deps.cacheFile), { recursive: true });
-      const tmp = `${this.deps.cacheFile}.tmp`;
       writeFileSync(tmp, JSON.stringify(data, null, 2));
       renameSync(tmp, this.deps.cacheFile);
     } catch (e) {
       log('warn', `update cache write failed: ${errMsg(e)}`);
+      dropTmp(tmp);
     }
   }
 }
