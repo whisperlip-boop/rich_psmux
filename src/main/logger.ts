@@ -1,6 +1,8 @@
 // 앱 로그: <앱 데이터>/logs/app.log (5MB 넘으면 app.1.log로 교체). 대화 내용(입출력 본문)은 기록하지 않는다.
+// 쓰기는 main 스레드를 막지 않게 비동기(줄을 모아 한 번에 하나씩 이어 쓰기). 종료 경로는 flushLogSync로 남은 줄을 쓴다.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { appendFile, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,17 +10,29 @@ import { join } from 'node:path';
 export type LogLevel = 'info' | 'warn' | 'error';
 
 const MAX_BYTES = 5 * 1024 * 1024;
+/** 쓰기 대기 줄 상한(글자 수). 디스크가 멈춰 쓰기가 끝나지 않아도 메모리가 계속 늘지 않게, 넘는 줄은 버리고 개수만 한 줄로 남긴다. */
+export const QUEUE_MAX_CHARS = 2 * 1024 * 1024;
 let logFile: string | null = null;
 let echo = false;
-/** 느린 app.log 쓰기 경고 줄(다음 줄과 함께 쓴다). */
+/** 느린 app.log 쓰기 경고 줄(다음 묶음 앞에 쓴다). */
 let slowNote = '';
+/** app.log 크기: initLogger에서 한 번 stat, 이후 이 프로세스가 쓴 만큼 더한다(감시 워커가 쓴 몇 줄은 세지 않음). */
+let size = 0;
+/** 아직 쓰기를 시작하지 않은 줄과 그 글자 수. */
+let queue: string[] = [];
+let queuedChars = 0;
+/** 대기 줄이 상한을 넘어 버린 줄 수(다음 묶음 끝에 한 줄로 남긴다). */
+let dropped = 0;
+/** 진행 중인 비동기 쓰기(한 번에 하나). */
+let writing: Promise<void> | null = null;
+let drainScheduled = false;
 
 /** 동기 파일 I/O가 이보다 오래 걸리면 경고 한 줄(2026-12-14 창 사라짐 진단: main 멈춤이 파일 I/O에서 오는지). */
 export const SLOW_IO_MS = 1000;
 
-/** 느린 동기 파일 I/O 경고 문구(빠르면 null). kind는 파일 종류만 받는다(경로를 남기지 않음). */
-export function slowIoNote(kind: string, ms: number, bytes: number): string | null {
-  return ms > SLOW_IO_MS ? `slow sync file I/O: ${kind} took ${ms} ms (file ${bytes} bytes)` : null;
+/** 느린 파일 I/O 경고 문구(빠르면 null). kind는 파일 종류만 받는다(경로를 남기지 않음). mode async는 main을 막지 않은 비동기 호출(멈춤으로 세지 않게 구분). */
+export function slowIoNote(kind: string, ms: number, bytes: number, mode: 'sync' | 'async' = 'sync'): string | null {
+  return ms > SLOW_IO_MS ? `slow ${mode} file I/O: ${kind} took ${ms} ms (file ${bytes} bytes)` : null;
 }
 
 /**
@@ -67,9 +81,16 @@ try {
  *   echoToConsole: 콘솔에도 출력(개발용).
  */
 export function initLogger(dir: string, echoToConsole = false): void {
+  // 다시 부르면(테스트) 남은 줄은 이전 파일에 쓴다
+  flushLogSync();
   mkdirSync(dir, { recursive: true });
   logFile = join(dir, 'app.log');
   echo = echoToConsole;
+  try {
+    size = statSync(logFile).size;
+  } catch {
+    size = 0; // 파일 없음
+  }
 }
 
 /** 로그 파일 경로(initLogger 전이면 null). main 스레드 밖 감시 워커가 같은 파일에 쓰려고 쓴다. */
@@ -77,7 +98,7 @@ export function logFilePath(): string | null {
   return logFile;
 }
 
-/** 한 줄 기록. 기록 실패는 앱 동작을 막지 않는다. */
+/** 한 줄 기록(쓰기 대기열에 넣기만 한다, 시각은 부른 때). 기록 실패는 앱 동작을 막지 않는다. */
 export function log(level: LogLevel, msg: string): void {
   let text = msg;
   try {
@@ -86,18 +107,104 @@ export function log(level: LogLevel, msg: string): void {
   const line = `${new Date().toISOString()} [${level}] ${text}\n`;
   if (echo || !logFile) (level === 'error' ? console.error : console.log)(line.trimEnd());
   if (!logFile) return;
-  try {
-    const t0 = Date.now();
-    let size = 0;
+  // 한 번 버리기 시작하면 다음 묶음까지 모두 버린다: 짧은 줄이 끼어 "버린 줄" 표시보다 앞에 놓이지 않게
+  if (dropped || queuedChars + line.length > QUEUE_MAX_CHARS) {
+    dropped++;
+  } else {
+    queue.push(line);
+    queuedChars += line.length;
+  }
+  // 같은 차례에 부른 줄을 한 번에 쓰게 다음 차례에 시작한다(버린 줄만 있어도: 표시 줄을 쓰고 버리기를 끝내게)
+  if (!writing && !drainScheduled) {
+    drainScheduled = true;
+    setImmediate(drain);
+  }
+}
+
+/** 쓸 묶음을 꺼낸다: 느림 경고 + 대기 줄 + (버린 줄이 있으면) 그 개수 한 줄. 버린 줄은 대기 줄 뒤·다음 줄 앞의 것이라 순서가 맞다. */
+function takeBatch(): string {
+  let text = slowNote + queue.join('');
+  if (dropped) text += `${new Date().toISOString()} [warn] log: ${dropped} lines dropped (write queue full)\n`;
+  slowNote = '';
+  queue = [];
+  queuedChars = 0;
+  dropped = 0;
+  return text;
+}
+
+/** 교체 파일 이름(app.1.log). */
+function rotated(file: string): string {
+  return file.replace(/\.log$/, '.1.log');
+}
+
+function drain(): void {
+  drainScheduled = false;
+  if (writing || !logFile || (!queue.length && !dropped && !slowNote)) return;
+  const file = logFile;
+  // 경고 줄만 쓰는 묶음은 다시 재지 않는다(느린 디스크에서 경고가 경고를 끝없이 부르지 않게)
+  const noteOnly = !queue.length && !dropped;
+  const text = takeBatch();
+  writing = writeBatch(file, text, noteOnly).finally(() => {
+    writing = null;
+    drain();
+  });
+}
+
+/** 묶음 하나를 비동기로 쓴다(교체 포함). 느리면 경고를 다음 묶음(줄이 없어도 바로 이어지는 묶음)에 쓴다. Never rejects: 디스크 오류는 무시한다. */
+async function writeBatch(file: string, text: string, noteOnly: boolean): Promise<void> {
+  const t0 = Date.now();
+  const before = size;
+  // 5MB를 넘었으면 app.1.log로 교체. 실패하면 다음 묶음에서 다시 시도(파일이 없으면 크기만 0으로)
+  if (size > MAX_BYTES) {
     try {
-      size = statSync(logFile).size;
-      if (size > MAX_BYTES) renameSync(logFile, logFile.replace(/\.log$/, '.1.log'));
-    } catch { /* 파일 없음 */ }
-    appendFileSync(logFile, slowNote + line);
-    slowNote = '';
-    // log()를 다시 부르거나 느린 디스크에 동기 쓰기를 한 번 더 하지 않게 경고는 다음 줄과 함께 쓴다
-    const note = slowIoNote('app log', Date.now() - t0, size);
-    if (note) slowNote = `${new Date().toISOString()} [warn] ${note}\n`;
+      await rename(file, rotated(file));
+      size = 0;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') size = 0;
+    }
+  }
+  try {
+    await appendFile(file, text);
+    size += Buffer.byteLength(text);
+  } catch { /* 디스크 오류 무시 */ }
+  const note = noteOnly ? null : slowIoNote('app log', Date.now() - t0, before, 'async');
+  if (note) slowNote += `${new Date().toISOString()} [warn] ${note}\n`;
+}
+
+/** flushLog가 기다리는 최대 시간(ms). 디스크가 멈춰 있어도 진단 내보내기가 멈추지 않게 그 뒤에는 디스크에 있는 것으로 진행한다. */
+export const FLUSH_WAIT_MS = 3000;
+
+/** 지금까지 부른 줄이 모두 쓰일 때까지 기다린다(진단 내보내기가 파일을 읽기 전, 테스트). 최대 FLUSH_WAIT_MS, 그 안에 끝나지 않으면 false. */
+export async function flushLog(): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const all = (async (): Promise<void> => {
+    while (logFile && (writing || queue.length || dropped || slowNote)) {
+      if (!writing) drain();
+      await writing;
+    }
+  })();
+  const done = await Promise.race([all.then(() => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), FLUSH_WAIT_MS); })]);
+  clearTimeout(timer);
+  return done;
+}
+
+/**
+ * 아직 쓰기를 시작하지 않은 줄을 동기로 쓴다(프로세스 종료 경로 전용: exit·will-quit·session-end·uncaughtException). 여러 번 불러도 된다.
+ * 진행 중인 비동기 묶음은 그대로 둔다: 다시 쓰면 줄이 두 번 남는다. 그 묶음이 종료 전에 끝나지 않으면 잃고, 끝나면 이 줄들보다 뒤에 놓일 수 있다.
+ */
+export function flushLogSync(): void {
+  if (!logFile || (!queue.length && !dropped && !slowNote)) return;
+  const text = takeBatch();
+  try {
+    // 비동기 묶음이 쓰는 중이면 교체하지 않는다: 그 묶음의 rename이 뒤에 와서 방금 만든 app.1.log를 덮어쓸 수 있다
+    if (!writing && size > MAX_BYTES) {
+      renameSync(logFile, rotated(logFile));
+      size = 0;
+    }
+  } catch { /* 다음에 다시 */ }
+  try {
+    appendFileSync(logFile, text);
+    size += Buffer.byteLength(text);
   } catch { /* 디스크 오류 무시 */ }
 }
 

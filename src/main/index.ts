@@ -38,7 +38,7 @@ import {
   buildRunning, dropPreBoot, filterExcluded, findRunning, lowerBootFloor, takeForceOffer, isKillablePid, sessionFileOwns, isSafeSessionName, pidAlive, planStop, stopFailMessage, type RunningConversation, type StopFailCode, type StopPlan,
 } from './history/running';
 import { webUrl } from './externalUrl';
-import { errMsg, initLogger, log } from './logger';
+import { errMsg, flushLog, flushLogSync, initLogger, log } from './logger';
 import { hasSession, psmuxCli } from './psmux/cli';
 import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, resolveNode, resolvePsmux, resolveWinget, unreachableMsg, unreachableReason } from './psmux/env';
 import { ensureExecShim, isWindowsPowerShell, policyBlocksShim, readExecutionPolicy } from './psmux/execShim';
@@ -1692,6 +1692,8 @@ function registerIpc(): void {
       const logs = join(dataDir, 'logs');
       const header = [`Rich psmux ${app.getVersion()}`, `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}`, `OS ${release()} ${process.arch}`, `exported ${new Date().toISOString()}`];
       const tails: { name: string; text: string | null }[] = [];
+      // 아직 쓰지 않은 줄까지 넣는다(로그 쓰기는 비동기). 디스크가 멈춰 다 쓰지 못했으면 머리에 한 줄로 알린다
+      if (!(await flushLog())) header.push('note: app.log tail may be incomplete (log writes still pending)');
       for (const name of ['app.1.log', 'app.log']) tails.push({ name, text: await readTail(join(logs, name), DIAG_LOG_TAIL_BYTES) });
       const text = diagnosticsText(header, listCrashDumps(join(dataDir, 'Crashpad', 'reports')), tails, homedir());
       await writeFile(r.filePath, text, 'utf8');
@@ -1944,7 +1946,10 @@ function createWindow(): void {
     stopActivity();
   });
   // Windows 종료·로그오프는 will-quit을 건너뛴다: 비정상 종료로 기록되지 않게 여기서도 표지를 지운다
-  win.on('session-end', () => clearRunMarker(RUN_MARKER));
+  win.on('session-end', () => {
+    clearRunMarker(RUN_MARKER);
+    flushLogSync();
+  });
   if (AUTO.folder) win.webContents.once('did-finish-load', () => void runAuto());
 }
 
@@ -2189,5 +2194,13 @@ app.on('before-quit', (e) => {
   for (const j of stopping.values()) j.conn?.detach();
 });
 app.on('window-all-closed', () => app.quit());
-process.on('uncaughtException', (e) => log('error', `uncaught: ${e.stack ?? e.message}`));
+// 로그 쓰기는 비동기라 종료 경로에서 남은 줄을 동기로 쓴다. 잠금을 못 얻은 실행도 거친다(ready 뒤에만 거는 will-quit과 따로)
+// quit은 모든 will-quit 처리(실행 표지 지우기의 경고 줄 등) 뒤에 온다
+app.on('will-quit', flushLogSync);
+app.on('quit', flushLogSync);
+process.on('exit', flushLogSync);
+process.on('uncaughtException', (e) => {
+  log('error', `uncaught: ${e.stack ?? e.message}`);
+  flushLogSync();
+});
 process.on('unhandledRejection', (e) => log('error', `unhandled rejection: ${errMsg(e)}`));
