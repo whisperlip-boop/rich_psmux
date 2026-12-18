@@ -49,6 +49,10 @@ export interface AddonHost {
   onLang(cb: (lang: string) => void): () => void;
   theme(): 'light' | 'dark';
   onTheme(cb: (t: 'light' | 'dark') => void): () => void;
+  /**
+   * 계정 사용량(없으면 null). 재설정 시각이 지난 창(resetsAt <= 지금)은 지금 값이 아니므로 null로 온다(본체 표시의 "—"와 같은 기준).
+   * onUsage는 새 값이 올 때와, 앱이 열려 있는 동안 창이 지날 때 한 번 더 온다.
+   */
   usage(): UsageDto | null;
   onUsage(cb: (u: UsageDto) => void): () => void;
   listAgents(tabId: string): Promise<AgentsDto>;

@@ -6,6 +6,7 @@ import { ADDON_API_VERSION, type AddonDef, type AddonHost, type AddonLabels } fr
 import type { AddonDto } from '../shared/api';
 import { getLang } from '../shared/i18n';
 import type { UsageDto } from '../shared/usage';
+import { createUsageRelay } from './usageRelay';
 
 declare global {
   interface Window {
@@ -244,7 +245,8 @@ export function createAddonRuntime(ops: HostOps, styleUrl: string | null): Addon
   const lang = listeners<string>();
   const theme = listeners<'light' | 'dark'>();
   const usage = listeners<UsageDto>();
-  let lastUsage: UsageDto | null = null;
+  // 지난 창은 null로, 창이 지나면 한 번 다시 알린다(렌더러 표시와 같은 기준)
+  const usageRelay = createUsageRelay(usage.emit);
   let last = { lang: getLang() as string, theme: currentTheme() };
   const mo = new MutationObserver(() => {
     const now = { lang: getLang() as string, theme: currentTheme() };
@@ -264,7 +266,7 @@ export function createAddonRuntime(ops: HostOps, styleUrl: string | null): Addon
     onLang: lang.add,
     theme: currentTheme,
     onTheme: theme.add,
-    usage: () => lastUsage,
+    usage: () => usageRelay.get(),
     onUsage: usage.add,
     listAgents: (tabId) => window.ctd.listAgents(tabId),
     subscribeActivity: (tabId, cb) => hub.add(tabId, cb),
@@ -281,14 +283,12 @@ export function createAddonRuntime(ops: HostOps, styleUrl: string | null): Addon
   };
   return {
     host,
-    setUsage: (u) => {
-      lastUsage = u;
-      if (u) usage.emit(u);
-    },
+    setUsage: (u) => usageRelay.set(u),
     setOfficeTab: (tabId) => hub.setOfficeTab(tabId),
     // 오류로 끈 뒤에는 추가 기능 스타일도 뗀다(카드만 남음)
     dispose: () => {
       mo.disconnect();
+      usageRelay.dispose();
       hub.dispose();
       offActivity();
       document.removeEventListener('visibilitychange', onVisibility);
