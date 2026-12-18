@@ -83,12 +83,16 @@ describe('app log queue', () => {
     L.initLogger(dir);
     for (let b = 0; b < 4; b++) {
       for (let i = 0; i < 100; i++) L.log('info', `id ${b * 100 + i} ${pad}`);
-      await L.flushLog();
+      // 부하로 묶음이 FLUSH_WAIT_MS(3 s)를 넘으면 flushLog는 false로 먼저 돌아온다: 쓰기가 정말 끝날 때까지 다시 기다린다
+      while (!(await L.flushLog()));
     }
     const old = lines(join(dir, 'app.1.log'));
     const cur = lines(file);
     expect(old.length).toBeGreaterThan(0);
-    const ids = [...old, ...cur].filter((l) => !l.startsWith('old')).map((l) => Number(/ id (\d+) /.exec(l)?.[1]));
+    // 묶음 하나가 1 s를 넘으면(전체 테스트 부하) 로거가 설계대로 자기 경고 줄을 남긴다: 그 줄만 허용하고 나머지는 모두 id 줄이어야 한다
+    const rest = [...old, ...cur].filter((l) => !l.startsWith('old'));
+    const isSlowNote = (l: string): boolean => / \[warn\] slow async file I\/O: app log took \d+ ms \(file \d+ bytes\)$/.test(l);
+    const ids = rest.filter((l) => !isSlowNote(l)).map((l) => Number(/ id (\d+) /.exec(l)?.[1]));
     expect(ids).toEqual(Array.from({ length: 400 }, (_, i) => i));
     expect(old.filter((l) => l === 'old')).toHaveLength(1024 * 1024 + 1000);
     expect(cur.some((l) => l === 'old')).toBe(false);
