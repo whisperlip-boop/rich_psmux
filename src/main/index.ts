@@ -46,7 +46,7 @@ import { TabSession, type TabState } from './psmux/sessionManager';
 import { classifySessions, isAppSessionName, parseListSessions, selectRestorable, staleSessions } from './psmux/sessionName';
 import { DEFAULT_SETTINGS, leadCommandError, noticeAllowed, pushRecent, SettingsStore, validateSettings, type Settings } from './settings';
 import { movableSummary, moveToTrash, planTrash, trashOrder } from './trash';
-import { autoRefreshUsage, UsageTracker } from './usage';
+import { accountSwitched, autoRefreshUsage, UsageTracker } from './usage';
 import { releasePageUrl, UpdateService } from './update/service';
 import { USAGE_FILE } from './usageFile';
 
@@ -832,9 +832,15 @@ async function startupLoggedIn(): Promise<boolean> {
   return (await accountDto()).loggedIn;
 }
 
+/** 이 실행에서 마지막으로 본 계정 이메일(메모리에만: 파일·로그에 남기지 않는다). 아직 못 봤으면 undefined. */
+let seenAccount: string | null | undefined;
+
 /** 계정 표시값: ~/.claude.json(빠름) + CLI 캐시. 캐시가 아직 없으면 이메일 유무로 판정하고 CLI는 없는 것으로 본다. */
 async function accountDto(): Promise<AccountDto> {
   const a = await readAccount();
+  // 앱 밖에서 계정이 바뀌면(/login·claude auth login) 이전 계정 사용량이 새 계정 값처럼 남지 않게 비운다
+  if (accountSwitched(seenAccount, a.email)) void usage.reset('account changed');
+  seenAccount = a.email;
   const cache = auth.get();
   const loggedIn = loggedInFrom(cache?.status ?? null, a.email);
   log('info', `account read (email: ${a.email ? 'yes' : 'no'}, org: ${a.org ? 'yes' : 'no'}, cli: ${cache ? (cache.cli ? 'yes' : 'no') : 'pending'}, loggedIn: ${loggedIn})`);
@@ -864,7 +870,7 @@ async function logout(): Promise<LogoutResultDto> {
   if (account.loggedIn) {
     return { ok: false, account, error: r.timedOut ? tr('logout.timeout') : tr('logout.unverifiedCode', { code: String(r.code ?? '?') }) };
   }
-  usage.clear();
+  await usage.reset('logout');
   return unverified ? { ok: true, account, notice: tr('logout.doneUnverified') } : { ok: true, account };
 }
 
@@ -928,8 +934,8 @@ function watchLogin(t: TabSession): void {
       if (a.loggedIn) {
         clearInterval(timer);
         log('info', `[${t.session}] login confirmed; closing login tab`);
-        // 로그인 확인 직후 사용량 1회(실패는 조용히). 탭 닫기를 기다리게 하지 않는다
-        void autoRefreshUsage(usage, async () => a.loggedIn, 'login');
+        // 이전 계정 사용량을 비운 뒤(파일 포함) 사용량 1회(실패는 조용히). 탭 닫기를 기다리게 하지 않는다
+        void usage.reset('login').then(() => autoRefreshUsage(usage, async () => a.loggedIn, 'login'));
         await closeTab(t, true);
       } else {
         log('info', `[${t.session}] login process ended but not logged in`);

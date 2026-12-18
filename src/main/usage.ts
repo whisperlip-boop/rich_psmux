@@ -4,11 +4,11 @@
 
 import { EventEmitter } from 'node:events';
 import { watch, type FSWatcher } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import { msg, resolveMsg, type Msg } from '../shared/i18n';
-import { mergeWindow, parseOauthUsage, parseUsageRecord, type OauthUsage, type UsageDto } from '../shared/usage';
+import { mergeRecord, parseOauthUsage, parseUsageRecord, type OauthUsage, type UsageDto } from '../shared/usage';
 import { claudeHomeDir } from './claudeHome';
 import { errMsg, log } from './logger';
 import { writeUsageAtomic } from './usageFile';
@@ -148,7 +148,26 @@ export class UsageTracker extends EventEmitter {
     return { ...this.state, error: this.errorMsg === null ? null : resolveMsg(this.errorMsg) };
   }
 
-  /** 로그아웃: 표시 값을 비우고(막대 "—") 진행 중 조회는 바로 끊는다. usage.json은 그대로 두고, 이후 더 새 기록이 오면 다시 표시한다. */
+  /**
+   * 계정이 바뀔 때(로그아웃·로그인 확인·실행 중 다른 계정): 표시를 비우고(clear) usage.json도 지운다. 파일을 남기면 statusline 기록기가
+   * 새 계정의 한 창 기록에 이전 계정의 다른 창을 합쳐 지금 값처럼 남긴다. 진행 중 조회가 끝난 뒤(끊김 또는 늦은 기록) 지운다.
+   *
+   * Args:
+   *   why: 로그용 계기(logout·login·account changed). 계정 값은 남기지 않는다.
+   */
+  async reset(why: string): Promise<void> {
+    const pending = this.inflight;
+    this.clear();
+    await pending?.catch(() => undefined);
+    try {
+      await rm(this.file, { force: true });
+      log('info', `usage reset (${why}): display cleared, usage file removed`);
+    } catch (e) {
+      log('warn', `usage file remove failed: ${(e as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
+  }
+
+  /** 표시 값을 비우고(막대 "—") 진행 중 조회는 바로 끊는다. 그보다 오래된 파일 기록은 무시하고, 이후 더 새 기록이 오면 다시 표시한다. */
   clear(): void {
     this.state = { fiveHour: null, sevenDay: null, model: null, updatedAt: null, error: null };
     this.errorMsg = null;
@@ -206,9 +225,11 @@ export class UsageTracker extends EventEmitter {
     const at = Math.min(rec.at, Date.now());
     if (at <= this.fileAt) return;
     this.fileAt = at;
+    // 든 값이 모두 지금 값보다 오래된 것(같은 창의 더 낮은 값·지난 창)이면 표시·갱신 시각을 그대로 둔다
+    const merged = mergeRecord(this.state, rec, Date.now());
+    if (!merged) return;
     // 새 값이 들어오면 이전 ↻ 실패 안내는 지운다
-    const now = Date.now();
-    this.state = { ...this.state, fiveHour: mergeWindow(this.state.fiveHour, rec.fiveHour, now), sevenDay: mergeWindow(this.state.sevenDay, rec.sevenDay, now), updatedAt: Math.max(this.state.updatedAt ?? 0, at), error: null };
+    this.state = { ...this.state, fiveHour: merged.fiveHour, sevenDay: merged.sevenDay, updatedAt: Math.max(this.state.updatedAt ?? 0, at), error: null };
     this.errorMsg = null;
     this.emit('update', this.get());
   }
@@ -284,6 +305,17 @@ export class UsageTracker extends EventEmitter {
     if (r.ok || !this.inflightSilent) this.emit('update', d);
     return d;
   }
+}
+
+/**
+ * 실행 중 계정이 바뀌었는지: 앞뒤가 모두 알려진 계정이고 다를 때만(로그아웃·첫 읽기는 아님). 계정 값은 메모리에서만 비교한다.
+ *
+ * Args:
+ *   prev: 이 실행에서 앞서 본 계정(아직 없으면 undefined, 로그아웃 상태면 null).
+ *   next: 지금 읽은 계정(없으면 null).
+ */
+export function accountSwitched(prev: string | null | undefined, next: string | null): boolean {
+  return !!prev && !!next && prev !== next;
 }
 
 /**

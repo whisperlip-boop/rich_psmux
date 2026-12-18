@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 import { formatDate, formatPercent } from '../../shared/i18n';
-import type { ModelUsage, UsageDto, UsageWindow } from '../../shared/usage';
+import { liveWindow, type ModelUsage, type UsageDto, type UsageWindow } from '../../shared/usage';
 import { t } from '../i18n';
 
 interface UsageAreaProps {
@@ -32,12 +32,13 @@ export interface UsageView {
   refreshDisabled: boolean;
 }
 
-/** 표시 상태: 로그아웃이면 모두 "—" + ↻ 비활성 + 로그인 안내. 데이터가 없으면 "—"와 ↻만. */
-export function usageView(usage: UsageDto | null, loggedIn: boolean): UsageView {
+/** 표시 상태: 로그아웃이면 모두 "—" + ↻ 비활성 + 로그인 안내. 데이터가 없으면 "—"와 ↻만. 재설정 시각이 지난 막대도 "—"(지난 창의 값). */
+export function usageView(usage: UsageDto | null, loggedIn: boolean, now = Date.now()): UsageView {
   if (!loggedIn) return { fiveHour: null, sevenDay: null, model: null, updatedAt: null, note: usageLoggedOutNote(), error: null, refreshDisabled: true };
   const u = usage;
   return {
-    fiveHour: u?.fiveHour ?? null, sevenDay: u?.sevenDay ?? null, model: u?.model ?? null, updatedAt: u?.updatedAt ?? null,
+    fiveHour: liveWindow(u?.fiveHour ?? null, now), sevenDay: liveWindow(u?.sevenDay ?? null, now), model: liveWindow(u?.model ?? null, now),
+    updatedAt: u?.updatedAt ?? null,
     note: null, error: u?.error ?? null, refreshDisabled: false,
   };
 }
@@ -126,7 +127,7 @@ export function UsageArea({ usage, loggedIn, onRefresh }: UsageAreaProps) {
   // 새 값이 들어오면 기준 시각도 바로 맞춘다
   useEffect(() => setNow(Date.now()), [usage?.updatedAt]);
 
-  const v = usageView(usage, loggedIn);
+  const v = usageView(usage, loggedIn, now);
   const refresh = async (): Promise<void> => {
     if (busy || v.refreshDisabled) return;
     setBusy(true);

@@ -40,9 +40,15 @@ export interface UsageDto {
   error: string | null;
 }
 
+/** 재설정 시각이 이미 지난 창은 null(그 사용률은 지난 창의 값이라 지금 값이 아님). 재설정 시각을 모르면 그대로. */
+export function liveWindow<T extends UsageWindow>(w: T | null, now: number): T | null {
+  return w && w.resetsAt !== null && w.resetsAt <= now ? null : w;
+}
+
 /**
  * usage.json에서 읽은 한도 값을 지금 값에 합친다. statusline은 세션이 캐시한 옛 값에 새 시각을 찍어 쓰므로,
  * 지금 창이 아직 지나지 않았으면 지금 값을 지킨다: 같은 창(재설정 시각 60 s 이내 차이)의 더 낮은 값, 또는 이미 지난 창의 값.
+ * next가 없거나 이미 지난 창이면 받지 않고 지금 값을 살아 있는 한 지킨다(지금 값도 지났으면 null).
  * 그 밖(새 창·재설정 시각 모름·같거나 높음)은 next.
  *
  * Args:
@@ -51,9 +57,37 @@ export interface UsageDto {
  *   now: 지금 시각(epoch ms).
  */
 export function mergeWindow(cur: UsageWindow | null, next: UsageWindow | null, now: number): UsageWindow | null {
-  if (cur?.resetsAt == null || next?.resetsAt == null || cur.resetsAt <= now) return next;
-  const keep = next.resetsAt <= now || (Math.abs(next.resetsAt - cur.resetsAt) <= 60_000 && next.pct < cur.pct);
-  return keep ? cur : next;
+  const live = liveWindow(next, now);
+  if (!live) return liveWindow(cur, now);
+  if (cur?.resetsAt == null || live.resetsAt == null || cur.resetsAt <= now) return live;
+  return Math.abs(live.resetsAt - cur.resetsAt) <= 60_000 && live.pct < cur.pct ? cur : live;
+}
+
+/**
+ * 기록 하나를 지금 값에 창별로 합친다(mergeWindow). statusline 기록기(파일 값 기준)와 UsageTracker.reload(표시 값 기준)가 같이 쓴다.
+ *
+ * Args:
+ *   cur: 지금 값(없으면 null).
+ *   rec: 새 기록.
+ *   now: 지금 시각(epoch ms).
+ *
+ * Returns:
+ *   합친 기록(at은 rec.at). rec에 든 창 중 값을 바꾼 것이 없으면 null: 새 값이 없으니 기록·갱신 시각을 올리지 않는다
+ *   (같은 창의 같은 값도 새 값이 아니다: 재시작한 세션의 캐시 값이 "방금 갱신"으로 보이지 않게).
+ */
+export function mergeRecord(cur: Pick<UsageRecord, 'fiveHour' | 'sevenDay'> | null, rec: UsageRecord, now: number): UsageRecord | null {
+  const fiveHour = mergeWindow(cur?.fiveHour ?? null, rec.fiveHour, now);
+  const sevenDay = mergeWindow(cur?.sevenDay ?? null, rec.sevenDay, now);
+  const changed = (merged: UsageWindow | null, next: UsageWindow | null, old: UsageWindow | null | undefined): boolean =>
+    next !== null && merged === next && !sameValue(old ?? null, next);
+  const taken = changed(fiveHour, rec.fiveHour, cur?.fiveHour) || changed(sevenDay, rec.sevenDay, cur?.sevenDay);
+  return taken ? { v: 1, at: rec.at, fiveHour, sevenDay } : null;
+}
+
+/** 같은 창(재설정 시각 60 s 이내 차이, 한쪽이라도 모르면 같은 창으로 봄)의 같은 사용률인지. */
+function sameValue(a: UsageWindow | null, b: UsageWindow): boolean {
+  if (!a || a.pct !== b.pct) return false;
+  return a.resetsAt === null || b.resetsAt === null || Math.abs(a.resetsAt - b.resetsAt) <= 60_000;
 }
 
 /** 표시할 값이 하나도 없는지(rate_limits 데이터가 한 번도 없음 → 영역 숨김). */

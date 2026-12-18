@@ -1,11 +1,11 @@
 // usage.json 원자적 기록(임시 파일 → rename). statusline 스크립트와 main이 같이 쓰므로 electron·logger에 의존하지 않는다.
 // 스크립트는 동기 + 짧은 재시도(writeUsageAtomicSync), main은 비동기 1회 시도(writeUsageAtomic, main 스레드를 막지 않음).
 
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import type { UsageRecord } from '../shared/usage';
+import { parseUsageRecord, type UsageRecord } from '../shared/usage';
 
 /** 사용량 파일 이름(앱 데이터 폴더 바로 아래). */
 export const USAGE_FILE = 'usage.json';
@@ -19,6 +19,23 @@ function tmpName(file: string): string {
 function bodyOf(rec: UsageRecord): string {
   const body: UsageRecord = { v: 1, at: rec.at, fiveHour: rec.fiveHour, sevenDay: rec.sevenDay };
   return JSON.stringify(body);
+}
+
+/**
+ * statusline 스크립트 전용: 합칠 지금 파일 값을 읽는다.
+ *
+ * Returns:
+ *   레코드. 파일이 없거나 형식이 다르면 null(새로 씀). 그 밖의 읽기 실패(잠김·권한 등)면 undefined: 읽지 못한 ↻ 값을
+ *   덮지 않게 이번 기록은 건너뛴다.
+ */
+export function readUsageForMerge(file: string): UsageRecord | null | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
+  }
+  return parseUsageRecord(raw);
 }
 
 /**

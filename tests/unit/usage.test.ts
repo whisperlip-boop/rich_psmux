@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { autoRefreshUsage, fetchOauthUsage, UsageTracker, type FetchUsageResult } from '../../src/main/usage';
-import { writeUsageAtomic, writeUsageAtomicSync } from '../../src/main/usageFile';
-import { formatAgo, pctText, usageLevel, usageWarn } from '../../src/renderer/components/UsageArea';
-import { mergeWindow, parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type UsageRecord } from '../../src/shared/usage';
+import { accountSwitched, autoRefreshUsage, fetchOauthUsage, UsageTracker, type FetchUsageResult } from '../../src/main/usage';
+import { readUsageForMerge, writeUsageAtomic, writeUsageAtomicSync } from '../../src/main/usageFile';
+import { formatAgo, pctText, usageLevel, usageView, usageWarn } from '../../src/renderer/components/UsageArea';
+import { liveWindow, mergeRecord, mergeWindow, parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type UsageRecord } from '../../src/shared/usage';
 
 const logs = vi.hoisted(() => [] as string[]);
 vi.mock('../../src/main/logger', () => ({ log: (_l: string, m: string) => { logs.push(m); }, errMsg: (e: unknown) => String(e) }));
@@ -127,14 +127,14 @@ describe('statusline 스크립트(번들 실행, 가짜 stdin)', () => {
     const d = dir();
     const f = join(d, 'usage.json');
     const before = Date.now();
-    const r = run(f, statusInput({ five_hour: { used_percentage: 12, resets_at: 1793000000 }, seven_day: { used_percentage: 34, resets_at: 1793500000 } }));
+    const r = run(f, statusInput({ five_hour: { used_percentage: 12, resets_at: 4102444800 }, seven_day: { used_percentage: 34, resets_at: 4102531200 } }));
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
     expect(readdirSync(d)).toEqual(['usage.json']);
     const raw = readFileSync(f, 'utf8');
     const j = JSON.parse(raw) as Record<string, unknown>;
     expect(Object.keys(j).sort()).toEqual(['at', 'fiveHour', 'sevenDay', 'v']);
-    expect(j.fiveHour).toEqual({ pct: 12, resetsAt: 1793000000000 });
+    expect(j.fiveHour).toEqual({ pct: 12, resetsAt: 4102444800000 });
     expect(j.at as number).toBeGreaterThanOrEqual(before);
     for (const leak of ['1111', 'secret', 'cost', 'claude-x']) expect(JSON.stringify({ ...j, at: 0 })).not.toContain(leak); // every field but the clock value `at` (a number, checked above)
   });
@@ -163,6 +163,110 @@ describe('statusline 스크립트(번들 실행, 가짜 stdin)', () => {
     expect(r.stdout).toBe('');
     expect(Date.now() - t0).toBeLessThan(10000);
     expect(existsSync(f)).toBe(false);
+  });
+
+  it('R6a: 같은 창의 더 낮은 캐시 값은 파일의 ↻ 값을 덮지 않고 at도 올리지 않는다(재시작 뒤에도 ↻ 값)', async () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const R = Math.floor((Date.now() + 3600_000) / 1000); // statusline은 epoch 초
+    const saved: UsageRecord = { v: 1, at: Date.now() - 60_000, fiveHour: { pct: 42, resetsAt: R * 1000 }, sevenDay: { pct: 20, resetsAt: R * 1000 + 86400_000 } };
+    writeUsageAtomicSync(f, saved);
+    const r = run(f, statusInput({ five_hour: { used_percentage: 40, resets_at: R }, seven_day: { used_percentage: 19, resets_at: R + 86400 } }));
+    expect(r.status).toBe(0);
+    expect(parseUsageRecord(readFileSync(f, 'utf8'))).toEqual(saved);
+    // 재시작: 메모리 값 없이 파일만 읽어도 ↻ 값
+    const t = new UsageTracker(f, async () => ({ ok: false, error: 'x', reason: 'x' }));
+    await t.start();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 42 }, sevenDay: { pct: 20 }, updatedAt: saved.at });
+    t.stop();
+  });
+
+  it('R6a: 새 창이나 더 높은 값은 받아 기록한다', () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const R = Math.floor((Date.now() + 3600_000) / 1000);
+    writeUsageAtomicSync(f, { v: 1, at: 1, fiveHour: { pct: 42, resetsAt: R * 1000 }, sevenDay: { pct: 20, resetsAt: (R + 86400) * 1000 } });
+    run(f, statusInput({ five_hour: { used_percentage: 3, resets_at: R + 5 * 3600 }, seven_day: { used_percentage: 21, resets_at: R + 86400 } }));
+    const j = parseUsageRecord(readFileSync(f, 'utf8'))!;
+    expect(j.fiveHour).toEqual({ pct: 3, resetsAt: (R + 5 * 3600) * 1000 });
+    expect(j.sevenDay).toEqual({ pct: 21, resetsAt: (R + 86400) * 1000 });
+    expect(j.at).toBeGreaterThan(1);
+  });
+
+  it('R6b: 한 창만 든 입력은 그 창만 바꾸고 다른 창의 파일 값은 지킨다', () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const R = Math.floor((Date.now() + 3600_000) / 1000);
+    writeUsageAtomicSync(f, { v: 1, at: 1, fiveHour: { pct: 10, resetsAt: R * 1000 }, sevenDay: { pct: 30, resetsAt: (R + 86400) * 1000 } });
+    run(f, statusInput({ five_hour: { used_percentage: 12, resets_at: R } }));
+    const j = parseUsageRecord(readFileSync(f, 'utf8'))!;
+    expect(j.fiveHour).toEqual({ pct: 12, resetsAt: R * 1000 });
+    expect(j.sevenDay).toEqual({ pct: 30, resetsAt: (R + 86400) * 1000 });
+  });
+
+  it('F1: 한 창은 같은 값, 다른 창은 더 낮은 캐시 값이면 쓰지 않는다(at을 올리지 않음)', () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const R = Math.floor((Date.now() + 3600_000) / 1000);
+    // 7d는 ↻ 값(ms, ISO에서 온 소수 초)과 statusline(초)의 재설정 시각이 1초 안에서 다르다
+    const saved: UsageRecord = { v: 1, at: Date.now() - 60_000, fiveHour: { pct: 80, resetsAt: R * 1000 }, sevenDay: { pct: 50, resetsAt: (R + 86400) * 1000 + 500 } };
+    writeUsageAtomicSync(f, saved);
+    run(f, statusInput({ five_hour: { used_percentage: 40, resets_at: R }, seven_day: { used_percentage: 50, resets_at: R + 86400 } }));
+    expect(parseUsageRecord(readFileSync(f, 'utf8'))).toEqual(saved);
+    // 같은 값만 든 기록도 새 값이 아니다
+    run(f, statusInput({ five_hour: { used_percentage: 80, resets_at: R }, seven_day: { used_percentage: 50, resets_at: R + 86400 } }));
+    expect(parseUsageRecord(readFileSync(f, 'utf8'))).toEqual(saved);
+  });
+
+  it('m3: 이미 지난 창의 값만 든 입력은 쓰지 않는다(파일이 없어도, at도 올리지 않음)', () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const past = Math.floor((Date.now() - 3600_000) / 1000);
+    run(f, statusInput({ five_hour: { used_percentage: 87, resets_at: past } }));
+    expect(existsSync(f)).toBe(false);
+    const saved: UsageRecord = { v: 1, at: 5, fiveHour: { pct: 10, resetsAt: (past + 7200) * 1000 }, sevenDay: null };
+    writeUsageAtomicSync(f, saved);
+    run(f, statusInput({ five_hour: { used_percentage: 87, resets_at: past }, seven_day: { used_percentage: 50, resets_at: past } }));
+    expect(parseUsageRecord(readFileSync(f, 'utf8'))).toEqual(saved);
+  });
+
+  it('계정 바뀜: reset 뒤 새 계정의 한 창 기록은 다른 창을 이전 계정 값이 아니라 빈 값으로 둔다(파일·표시)', async () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    const R = Math.floor((Date.now() + 3600_000) / 1000);
+    writeUsageAtomicSync(f, { v: 1, at: Date.now() - 60_000, fiveHour: { pct: 80, resetsAt: R * 1000 }, sevenDay: { pct: 55, resetsAt: (R + 86400) * 1000 } }); // 계정 A
+    const t = new UsageTracker(f, async () => ({ ok: false, error: 'x', reason: 'x' }));
+    await t.start();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 80 }, sevenDay: { pct: 55 } });
+    await t.reset('logout');
+    expect(existsSync(f)).toBe(false);
+    expect(t.get()).toMatchObject({ fiveHour: null, sevenDay: null, updatedAt: null });
+    expect(logs).toContain('usage reset (logout): display cleared, usage file removed');
+    // 계정 B의 첫 statusline: 5h만, A와 같은 재설정 시각의 더 낮은 값
+    run(f, statusInput({ five_hour: { used_percentage: 10, resets_at: R } }));
+    const j = parseUsageRecord(readFileSync(f, 'utf8'))!;
+    expect(j).toMatchObject({ fiveHour: { pct: 10 }, sevenDay: null });
+    await t.reload();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 10 }, sevenDay: null });
+    // 파일이 이미 없어도 reset은 실패하지 않는다
+    rmSync(f, { force: true });
+    await t.reset('login');
+    expect(logs.filter((l) => l.includes('usage file remove failed'))).toEqual([]);
+    t.stop();
+  });
+
+  it('m4: 지금 파일을 읽지 못하면(잠김·권한 등, 없음·깨짐 제외) 이번 기록은 건너뛴다', () => {
+    const d = dir();
+    const f = join(d, 'usage.json');
+    expect(readUsageForMerge(f)).toBeNull(); // 없음 → 새로 씀
+    writeFileSync(f, '{broken');
+    expect(readUsageForMerge(f)).toBeNull(); // 깨짐 → 덮어씀
+    const rec: UsageRecord = { v: 1, at: 7, fiveHour: { pct: 1, resetsAt: null }, sevenDay: null };
+    writeUsageAtomicSync(f, rec);
+    expect(readUsageForMerge(f)).toEqual(rec);
+    const asDir = join(d, 'locked');
+    mkdirSync(asDir); // 읽기가 ENOENT 아닌 오류(EISDIR)로 실패하는 자리
+    expect(readUsageForMerge(asDir)).toBeUndefined();
   });
 
   it('출력 경로 인자가 없어도 실패하지 않는다', () => {
@@ -306,6 +410,33 @@ describe('fetchOauthUsage(가짜 자격 증명·가짜 fetch)', () => {
 });
 
 describe('UsageTracker', () => {
+  it('reset: a refresh still in flight cannot write the old account back after the reset', async () => {
+    const f = join(dir(), 'usage.json');
+    let release: (() => void) | null = null;
+    const t = new UsageTracker(f, () => new Promise<FetchUsageResult>((res) => {
+      // 끊김(abort)을 무시하고 늦게 성공하는 가짜: reset이 기다리지 않으면 이 값이 파일에 남는다
+      release = () => res({ ok: true, data: { fiveHour: { pct: 77, resetsAt: null }, sevenDay: null, model: null } });
+    }));
+    await t.start();
+    const p = t.refresh({ silent: true });
+    await new Promise((r) => setTimeout(r, 5));
+    const done = t.reset('login');
+    release!();
+    await done;
+    await p;
+    expect(existsSync(f)).toBe(false);
+    expect(t.get().fiveHour).toBeNull();
+    t.stop();
+  });
+
+  it('accountSwitched: only a change between two known accounts (not logout, not the first read)', () => {
+    expect(accountSwitched(undefined, 'a@x')).toBe(false);
+    expect(accountSwitched(null, 'b@x')).toBe(false);
+    expect(accountSwitched('a@x', null)).toBe(false);
+    expect(accountSwitched('a@x', 'a@x')).toBe(false);
+    expect(accountSwitched('a@x', 'b@x')).toBe(true);
+  });
+
   const rec = (at: number, pct: number): UsageRecord => ({ v: 1, at, fiveHour: { pct, resetsAt: null }, sevenDay: { pct: pct / 2, resetsAt: null } });
 
   it('재시작: 저장된 마지막 값·시각을 그대로 읽고, 같거나 오래된 레코드는 무시', async () => {
@@ -340,13 +471,87 @@ describe('UsageTracker', () => {
     t.stop();
   });
 
-  it('mergeWindow: 지금 창이 살아 있으면 이미 지난 창의 값은 받지 않는다(지금 창이 지났으면 받는다)', () => {
+  it('mergeWindow: 이미 지난 창의 값은 받지 않는다(지금 창이 살아 있으면 지금 값, 지금 값도 없거나 지났으면 null)', () => {
     const now = 1_000_000_000_000;
     const R2 = now + 3600_000;
     const old = { pct: 80, resetsAt: R2 - 5 * 3600_000 };
     expect(mergeWindow({ pct: 3, resetsAt: R2 }, old, now)).toEqual({ pct: 3, resetsAt: R2 });
-    expect(mergeWindow({ pct: 3, resetsAt: now - 1 }, old, now)).toBe(old);
+    expect(mergeWindow({ pct: 3, resetsAt: now - 1 }, old, now)).toBeNull(); // 둘 다 지난 창: 지난 값은 받지 않는다(1.1.7 m3)
     expect(mergeWindow({ pct: 3, resetsAt: R2 }, { pct: 80, resetsAt: null }, now)).toEqual({ pct: 80, resetsAt: null });
+    expect(mergeWindow(null, old, now)).toBeNull(); // 지금 값 없음 + 지난 창
+    expect(mergeWindow({ pct: 3, resetsAt: null }, old, now)).toEqual({ pct: 3, resetsAt: null }); // 재설정 시각 모르는 지금 값은 지킨다
+  });
+
+  it('R6b: 한 창만 든 기록은 그 창만 바꾸고 다른 창은 마지막 값을 지킨다', async () => {
+    const f = join(dir(), 'usage.json');
+    const R = Date.now() + 3600_000;
+    const t = new UsageTracker(f, async (): Promise<FetchUsageResult> => ({ ok: true, data: { fiveHour: { pct: 10, resetsAt: R }, sevenDay: { pct: 30, resetsAt: R + 86400_000 }, model: null } }));
+    await t.start();
+    await t.refresh();
+    await new Promise((r) => setTimeout(r, 5));
+    writeUsageAtomicSync(f, { v: 1, at: Date.now(), fiveHour: { pct: 12, resetsAt: R }, sevenDay: null });
+    await t.reload();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 12, resetsAt: R }, sevenDay: { pct: 30, resetsAt: R + 86400_000 } });
+    await new Promise((r) => setTimeout(r, 5));
+    writeUsageAtomicSync(f, { v: 1, at: Date.now(), fiveHour: null, sevenDay: { pct: 31, resetsAt: R + 86400_000 } });
+    await t.reload();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 12, resetsAt: R }, sevenDay: { pct: 31 } });
+    t.stop();
+  });
+
+  it('R6b: mergeWindow(cur, null)은 살아 있는 cur를 지키고 지난 창이면 비운다', () => {
+    const now = 1_000_000_000_000;
+    const live = { pct: 30, resetsAt: now + 1 };
+    expect(mergeWindow(live, null, now)).toBe(live);
+    expect(mergeWindow({ pct: 30, resetsAt: null }, null, now)).toEqual({ pct: 30, resetsAt: null });
+    expect(mergeWindow({ pct: 30, resetsAt: now }, null, now)).toBeNull();
+    expect(mergeWindow(null, null, now)).toBeNull();
+  });
+
+  it('R6a: 모두 거른 기록(같은 창의 더 낮은 값)은 갱신 시각도 올리지 않는다', async () => {
+    const f = join(dir(), 'usage.json');
+    const R = Date.now() + 3600_000;
+    const t = new UsageTracker(f, async (): Promise<FetchUsageResult> => ({ ok: true, data: { fiveHour: { pct: 42, resetsAt: R }, sevenDay: null, model: null } }));
+    await t.start();
+    const at0 = (await t.refresh()).updatedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    const updates: unknown[] = [];
+    t.on('update', (u) => updates.push(u));
+    writeUsageAtomicSync(f, { v: 1, at: Date.now(), fiveHour: { pct: 40, resetsAt: R }, sevenDay: null });
+    await t.reload();
+    expect(t.get()).toMatchObject({ fiveHour: { pct: 42 }, updatedAt: at0 });
+    expect(updates).toEqual([]);
+    t.stop();
+  });
+
+  it('F1: mergeRecord는 값을 바꾼 창이 있을 때만 받는다(같은 값·더 낮은 값만이면 null)', () => {
+    const now = 1_000_000_000_000;
+    const R = now + 3600_000;
+    const cur = { fiveHour: { pct: 80, resetsAt: R }, sevenDay: { pct: 50, resetsAt: R + 86400_000 } };
+    expect(mergeRecord(cur, { v: 1, at: now, fiveHour: { pct: 40, resetsAt: R }, sevenDay: { pct: 50, resetsAt: R + 86400_000 - 900 } }, now)).toBeNull();
+    expect(mergeRecord(cur, { v: 1, at: now, fiveHour: null, sevenDay: { pct: 50, resetsAt: null } }, now)).toBeNull(); // 재설정 시각 모름이어도 같은 값
+    expect(mergeRecord(cur, { v: 1, at: now, fiveHour: { pct: 81, resetsAt: R }, sevenDay: { pct: 50, resetsAt: R + 86400_000 } }, now)).toMatchObject({ fiveHour: { pct: 81 }, sevenDay: { pct: 50 } });
+    expect(mergeRecord(cur, { v: 1, at: now, fiveHour: { pct: 80, resetsAt: R + 5 * 3600_000 }, sevenDay: null }, now)).toMatchObject({ fiveHour: { pct: 80, resetsAt: R + 5 * 3600_000 } }); // 같은 %라도 새 창
+    expect(mergeRecord(null, { v: 1, at: now, fiveHour: { pct: 80, resetsAt: R }, sevenDay: null }, now)).toMatchObject({ fiveHour: { pct: 80 } });
+  });
+
+  it('m3: 재시작 때 파일의 창이 모두 지났으면 값도 갱신 시각도 비운다', async () => {
+    const f = join(dir(), 'usage.json');
+    const past = Date.now() - 60_000;
+    writeUsageAtomicSync(f, { v: 1, at: past - 3600_000, fiveHour: { pct: 87, resetsAt: past }, sevenDay: { pct: 40, resetsAt: past } });
+    const t = new UsageTracker(f, async () => ({ ok: false, error: 'x', reason: 'x' }));
+    await t.start();
+    expect(t.get()).toMatchObject({ fiveHour: null, sevenDay: null, updatedAt: null });
+    t.stop();
+  });
+
+  it('R6a: 재설정 시각이 지난 창은 "—"로 보인다(지난 창의 값을 지금 값처럼 보이지 않음)', () => {
+    const now = 1_000_000_000_000;
+    const u = { fiveHour: { pct: 87, resetsAt: now - 1 }, sevenDay: { pct: 40, resetsAt: now + 1 }, model: { label: 'M', pct: 9, resetsAt: now }, updatedAt: now - 3600_000, error: null };
+    const v = usageView(u, true, now);
+    expect(v).toMatchObject({ fiveHour: null, sevenDay: { pct: 40 }, model: null, updatedAt: now - 3600_000 });
+    expect(pctText(v.fiveHour)).toBe('—');
+    expect(liveWindow({ pct: 1, resetsAt: null }, now)).toEqual({ pct: 1, resetsAt: null });
   });
 
   it('mergeWindow 경계: 재설정 시각 차이 정확히 60 s는 같은 창, now == resetsAt은 지난 창', () => {
