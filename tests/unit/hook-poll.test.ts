@@ -10,8 +10,21 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { TabSession } from '../../src/main/psmux/sessionManager';
 
 vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
-/** open 횟수와 지연(ms): 느린 디스크 흉내. */
-const gate = vi.hoisted(() => ({ delayMs: 0, opens: 0 }));
+/** open 횟수와 지연(ms): 느린 디스크 흉내. countSync가 켜진 동안의 동기 파일 호출 수(main을 막는 호출). */
+const gate = vi.hoisted(() => ({ delayMs: 0, opens: 0, countSync: false, syncCalls: 0 }));
+vi.mock('node:fs', async (orig) => {
+  const m = await orig<typeof import('node:fs')>();
+  const counted = <F extends (...a: never[]) => unknown>(f: F): F => ((...a: Parameters<F>) => {
+    if (gate.countSync) gate.syncCalls++;
+    return f(...a);
+  }) as F;
+  return {
+    ...m,
+    readFileSync: counted(m.readFileSync), statSync: counted(m.statSync), lstatSync: counted(m.lstatSync), fstatSync: counted(m.fstatSync),
+    openSync: counted(m.openSync), readSync: counted(m.readSync), existsSync: counted(m.existsSync), readdirSync: counted(m.readdirSync),
+    writeFileSync: counted(m.writeFileSync), mkdirSync: counted(m.mkdirSync),
+  };
+});
 vi.mock('node:fs/promises', async (orig) => {
   const m = await orig<typeof import('node:fs/promises')>();
   return {
@@ -30,6 +43,8 @@ afterEach(() => {
   vi.useRealTimers();
   gate.delayMs = 0;
   gate.opens = 0;
+  gate.countSync = false;
+  gate.syncCalls = 0;
 });
 
 let n = 0;
@@ -61,14 +76,17 @@ describe('pollHooks', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     gate.delayMs = 3000;
     const ticks: Promise<void>[] = [];
-    for (let i = 0; i < 5; i++) {
-      const t0 = performance.now();
-      ticks.push(poll());
-      expect(performance.now() - t0).toBeLessThan(50);
-    }
+    // 막지 않음을 기계 부하와 무관하게 본다(벽시계 한도 대신): 틱부터 읽기가 끝날 때까지 동기 파일 호출이 하나도 없고,
+    // 틱이 돌아온 시점에 느린 읽기는 아직 끝나지 않았다(가짜 시계라 3 s 지연은 돌리기 전까지 끝나지 않음)
+    gate.countSync = true;
+    for (let i = 0; i < 5; i++) ticks.push(poll());
+    expect(got).toEqual([]);
     await untilOpens(1);
+    expect(got).toEqual([]);
     await vi.advanceTimersByTimeAsync(3000);
     await Promise.all(ticks);
+    gate.countSync = false;
+    expect(gate.syncCalls).toBe(0);
     expect(gate.opens).toBe(1);
     expect(got).toEqual([1, 2, 3]);
     // 다음 회차는 새 기록만
