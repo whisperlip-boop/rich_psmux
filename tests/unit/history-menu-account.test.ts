@@ -18,7 +18,7 @@ import { usageLoggedOutNote, usageView } from '../../src/renderer/components/Usa
 import { createdOf, dateBucket, DEFAULT_FILTER, displayTitle, groupHistory, historyTip, isDefaultFilter, originalTitle, parseFilter, trashBlockedReason, viewHistory, type HistoryFilter } from '../../src/renderer/history';
 import { filterValueLabel } from '../../src/renderer/components/FilterMenu';
 
-vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
 
 const tmp = mkdtempSync(join(tmpdir(), 'ctd-history-menu-account-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));

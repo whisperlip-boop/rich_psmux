@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 
 import { SESSION_ID_RE } from '../shared/ids';
 import { clampSidebarWidth, SIDEBAR_DEFAULT_W } from '../shared/sidebar';
-import { errMsg, log } from './logger';
+import { errMsg, log, slowIoNote } from './logger';
 
 /** 세션 메타(앱이 만든 세션을 다시 찾고 복원하는 데 쓰는 값). */
 export interface SessionMeta {
@@ -130,14 +130,21 @@ export function removeSessionFiles(dataDir: string, session: string): void {
 
 /** JSON을 임시 파일 → rename으로 저장한다. 실패는 warn 로그만(what = 로그용 작업 이름). */
 export function writeJsonAtomic(file: string, value: unknown, what: string): void {
+  // 동기 I/O 시간 진단(main을 막는 구간 그대로: JSON 만들기 포함). ui state save·세션 meta save 등 작업 이름별로 남는다
+  const t0 = Date.now();
+  let bytes = 0;
   try {
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value, null, 2));
+    const text = JSON.stringify(value, null, 2);
+    bytes = Buffer.byteLength(text);
+    writeFileSync(tmp, text);
     renameSync(tmp, file);
   } catch (e) {
     log('warn', `${what} failed: ${errMsg(e)}`);
   }
+  const note = slowIoNote(what, Date.now() - t0, bytes);
+  if (note) log('warn', note);
 }
 
 /** 히스토리 필터 원본 정리: 알려진 4개 키의 짧은 영숫자 값만(렌더러 입력은 신뢰 경계 밖). */

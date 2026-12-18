@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 
 import type { ProcessMetric } from 'electron';
 
-import { errMsg, homeMask, log, logFilePath } from './logger';
+import { errMsg, homeMask, log, logFilePath, slowIoNote } from './logger';
 
 /** 기동 감시가 끝난 뒤 main 이벤트 루프가 이 값(ms) 넘게 멈추면 경고. */
 export const LAG_REPORT_MS = 1000;
@@ -338,6 +338,7 @@ export function lockAckWriter(dir: string): (pid: unknown, busy?: boolean) => vo
   return (pid, busy = false) => {
     // 다른 프로세스가 보낸 값이고 파일 이름이 된다: 양의 정수만 쓴다(1.1.2 이하는 pid를 보내지 않는다)
     if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return;
+    const t0 = Date.now();
     try {
       // 1.1.4 이하의 거절된 실행은 내용이 pid와 같을 때만 확인으로 보므로 busy는 예전처럼 끝까지 기다린다
       writeFileSync(ackFile(dir, pid as number), busy ? `${pid} busy` : String(pid));
@@ -345,6 +346,8 @@ export function lockAckWriter(dir: string): (pid: unknown, busy?: boolean) => vo
       if (!warned) log('warn', `single-instance ack write failed: ${errCode(e)}`);
       warned = true;
     }
+    const note = slowIoNote('lock ack write', Date.now() - t0, 0);
+    if (note) log('warn', note);
   };
 }
 

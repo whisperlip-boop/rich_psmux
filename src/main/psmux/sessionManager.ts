@@ -1322,12 +1322,19 @@ export class TabSession extends EventEmitter {
   }
 
   private saveCache(): void {
+    // 동기 I/O 시간 진단(hook 읽기 뒤 relabel에서도 불린다). 세션 메타 저장은 writeJsonAtomic이 따로 잰다
+    const t0 = Date.now();
+    let bytes = 0;
     try {
       mkdirSync(join(this.opts.dataDir, 'cache'), { recursive: true });
-      writeFileSync(this.cacheFile, JSON.stringify(this.labelCache, null, 2));
+      const text = JSON.stringify(this.labelCache, null, 2);
+      bytes = Buffer.byteLength(text);
+      writeFileSync(this.cacheFile, text);
     } catch (e) {
       log('warn', `[${this.session}] label cache save failed: ${errMsg(e)}`);
     }
+    const note = slowIoNote('label cache save', Date.now() - t0, bytes);
+    if (note) log('warn', `[${this.session}] ${note}`);
   }
 
   private stopTimers(): void {

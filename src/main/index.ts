@@ -38,7 +38,7 @@ import {
   buildRunning, dropPreBoot, filterExcluded, findRunning, lowerBootFloor, takeForceOffer, isKillablePid, sessionFileOwns, isSafeSessionName, pidAlive, planStop, stopFailMessage, type RunningConversation, type StopFailCode, type StopPlan,
 } from './history/running';
 import { webUrl } from './externalUrl';
-import { errMsg, flushLog, flushLogSync, initLogger, log } from './logger';
+import { errMsg, flushLog, flushLogSync, initLogger, log, slowIoNote } from './logger';
 import { hasSession, psmuxCli } from './psmux/cli';
 import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, resolveNode, resolvePsmux, resolveWinget, unreachableMsg, unreachableReason } from './psmux/env';
 import { ensureExecShim, isWindowsPowerShell, policyBlocksShim, readExecutionPolicy } from './psmux/execShim';
@@ -475,15 +475,21 @@ async function restoreSessions(): Promise<void> {
 /** 대화 기록(.jsonl)이 있는지: 인덱스에 있거나, 인덱스 갱신이 늦을 수 있어 파일이 바로 있는지도 본다. */
 function hasConversationFile(sessionId: string, folder: string): boolean {
   if (indexer.find(sessionId)) return true;
+  const t0 = Date.now();
   try {
     return existsSync(resolveProjects(projectDirName(folder), `${sessionId}.jsonl`));
   } catch {
     return false;
+  } finally {
+    // 1 s 넘는 동기 I/O는 경고 한 줄(lag probe 줄만 남는 멈춤이 어느 자리인지 가리려고). 이하 같은 꼴의 줄도 같다
+    const note = slowIoNote('conversation file check', Date.now() - t0, 0);
+    if (note) log('warn', note);
   }
 }
 
 /** 그 작업 폴더의 projects 폴더에서 가장 최근 .jsonl 수정 시각. 폴더가 없거나 읽지 못하면 null. */
 function newestJsonl(folder: string): number | null {
+  const t0 = Date.now();
   try {
     const dir = resolveProjects(projectDirName(folder));
     let newest: number | null = null;
@@ -497,6 +503,9 @@ function newestJsonl(folder: string): number | null {
     return newest;
   } catch {
     return null;
+  } finally {
+    const note = slowIoNote('projects .jsonl scan', Date.now() - t0, 0);
+    if (note) log('warn', note);
   }
 }
 
@@ -553,7 +562,10 @@ async function refreshDetachedInner(): Promise<void> {
   // 업데이트 중에는 psmux를 실행하지 않는다(교체 중인 psmux.exe를 잠그지 않게). 지난 목록을 그대로 둔다
   if (updates.sessionsLocked) return;
   const gen = ++detachedGen;
+  const t0 = Date.now();
   const metas = listMetaSessions(dataDir);
+  const metaNote = slowIoNote('detached list: meta folder', Date.now() - t0, 0);
+  if (metaNote) log('warn', metaNote);
   let out: DetachedSessionDto[] = [];
   // 후보가 없으면 psmux를 부르지 않는다
   if (metas.some((n) => !tabs.has(n))) {
@@ -567,10 +579,14 @@ async function refreshDetachedInner(): Promise<void> {
       // 조회 실패: 지난 목록을 그대로 둔다
       if (live === null) return;
       const cache: JsonlCache = new Map();
+      const t1 = Date.now();
       const sel = selectDetached({
         // 복원 목록에 오른 뒤 TabSession을 만들기 전인 세션도 탭으로 본다(잠깐 "탭 없는 세션"으로 보이지 않게)
         metas, live, isTab: (n) => tabs.has(n) || stopping.has(n) || restoringTabs.has(n), metaOf: (n) => readSessionMeta(dataDir, n), hasConversation: (m, n) => metaHasConversation(m, n, cache),
       });
+      // 메타 읽기 + 대화 기록 확인(그 안의 .jsonl 확인이 느리면 그 줄도 따로 남는다)
+      const selNote = slowIoNote('detached list: metas and conversation probe', Date.now() - t1, 0);
+      if (selNote) log('warn', selNote);
       out = sel.detached;
     }
   }
@@ -1073,11 +1089,14 @@ async function refreshRunning(): Promise<RunningConversation[]> {
     // shortcut: 앱 시작 전에 시계가 앞으로 60초 넘게 바뀌었으면 첫 하한부터 늦어 살아 있는 세션을 숨길 수 있다, 그런 보고가 있으면 OS 부팅 시각(LastBootUpTime) 조회로 바꾼다
     bootFloor = lowerBootFloor(bootFloor, Date.now(), uptime());
     const files = filterExcluded(dropPreBoot(await listRunningSessionFiles(), sessionFileMtime, bootFloor), notRunning, sessionFileMtime);
+    const t0 = Date.now();
     const metas = new Set(listMetaSessions(dataDir));
     running = buildRunning(files, pidAlive, (ps) => {
       const ours = isAppSessionName(ps) && metas.has(ps);
       return { ours, resumeSessionId: ours ? readSessionMeta(dataDir, ps)?.resumeSessionId : undefined };
     });
+    const note = slowIoNote('running list: session metas', Date.now() - t0, 0);
+    if (note) log('warn', note);
   } catch (e) {
     log('warn', `running sessions read failed: ${errMsg(e)}`);
   }
@@ -1488,7 +1507,11 @@ function dropNotice(tabId: string): void {
 function showAgentNotice(tabId: string, pane: string, title: string, body: string): boolean {
   if (!win || win.isDestroyed() || !noticeAllowed(settings.get(), win.isFocused(), new Date()) || !Notification.isSupported()) return false;
   notices.get(tabId)?.close();
-  const n = new Notification({ title, body, silent: true, ...(existsSync(appIcon) ? { icon: appIcon } : {}) });
+  const t0 = Date.now();
+  const hasIcon = existsSync(appIcon);
+  const note = slowIoNote('notification icon check', Date.now() - t0, 0);
+  if (note) log('warn', note);
+  const n = new Notification({ title, body, silent: true, ...(hasIcon ? { icon: appIcon } : {}) });
   n.on('click', () => {
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();

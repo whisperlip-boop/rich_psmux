@@ -14,7 +14,7 @@ import { initialOf } from '../../src/renderer/components/AccountArea';
 import { trapTarget } from '../../src/renderer/dialog';
 import { resolveTheme } from '../../src/renderer/theme';
 
-vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
 
 const tmp = mkdtempSync(join(tmpdir(), 'ctd-settings-account-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));

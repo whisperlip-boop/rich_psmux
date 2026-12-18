@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 
 import { SESSION_ID_RE } from '../../shared/ids';
 import { listProjectJsonl, readProjectRange, statProjectFile, watchProjects } from '../claudeHome';
-import { errMsg, log } from '../logger';
+import { errMsg, log, slowIoNote } from '../logger';
 import { applyLine, emptyFacts, headSatisfied, kindOf, titleOf, type FileFacts, type FileKind } from './jsonlFacts';
 import { JsonlSplitter } from './lineSplitter';
 
@@ -440,13 +440,20 @@ export class HistoryIndexer extends EventEmitter {
 
   private saveCache(): void {
     this.dirty = false;
+    // 동기 I/O 시간 진단(main을 막는 구간 그대로: JSON 만들기 포함)
+    const t0 = Date.now();
+    let bytes = 0;
     try {
       mkdirSync(dirname(this.cacheFile), { recursive: true });
       const tmp = `${this.cacheFile}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, entries: [...this.entries.values()] }));
+      const text = JSON.stringify({ version: CACHE_VERSION, entries: [...this.entries.values()] });
+      bytes = Buffer.byteLength(text);
+      writeFileSync(tmp, text);
       renameSync(tmp, this.cacheFile);
     } catch (e) {
       log('warn', `history cache save failed: ${errMsg(e)}`);
     }
+    const note = slowIoNote('history index save', Date.now() - t0, bytes);
+    if (note) log('warn', note);
   }
 }

@@ -7,7 +7,7 @@ import { isAbsolute, join, relative } from 'node:path';
 
 import { ADDON_API_VERSION } from '../shared/addonApi';
 import type { AddonDto } from '../shared/api';
-import { errMsg, log } from './logger';
+import { errMsg, log, slowIoNote } from './logger';
 import { compareVersions, normalizeVersion } from './update/check';
 
 /** 추가 기능 파일을 내주는 스킴(ready 전에 privileged 등록). */
@@ -66,6 +66,7 @@ export function validateManifest(raw: unknown, folder: string, appVersion: strin
 
 /** 폴더 안의 일반 파일이면 실제 경로, 아니면 null(심볼릭 링크가 폴더 밖을 가리키면 거부). */
 export function fileInside(dir: string, name: string): string | null {
+  const t0 = Date.now();
   try {
     const root = realpathSync(dir);
     const real = realpathSync(join(dir, name));
@@ -74,6 +75,10 @@ export function fileInside(dir: string, name: string): string | null {
     return statSync(real).isFile() ? real : null;
   } catch {
     return null;
+  } finally {
+    // 동기 I/O 시간 진단(추가 기능 파일 요청마다)
+    const note = slowIoNote('addon file check', Date.now() - t0, 0);
+    if (note) log('warn', note);
   }
 }
 

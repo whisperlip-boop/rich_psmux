@@ -9,7 +9,7 @@ import { readProjectRange, setClaudeHomeForTest } from '../../src/main/claudeHom
 import { appendFile, HistoryIndexer, indexFile, stillAppendOnly, TAIL_BYTES, type IndexEntry, type RangeReader } from '../../src/main/history/indexer';
 import { applyLine, emptyFacts, headSatisfied, TITLE_MAX } from '../../src/main/history/jsonlFacts';
 
-vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
 
 const SID = '4df7e772-1111-2222-3333-444455556666';
 const rec = (o: Record<string, unknown>): string => JSON.stringify({ sessionId: SID, ...o });

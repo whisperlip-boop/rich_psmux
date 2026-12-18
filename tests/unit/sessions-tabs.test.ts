@@ -12,7 +12,7 @@ import { HoldBuffer } from '../../src/renderer/holdBuffer';
 import { DEFAULT_TAB_UI, ratioFromKey } from '../../src/renderer/layout';
 import { agentEvents, clipName, DONE_RETRY_CAP_MS, DONE_SETTLE_MS, doneDecision, endedWaits, markUnread, nextActiveAfterClose, normalizeSavedTabUi, remindWait, settleDone, tabStatus, TabTimers, toSavedTabUi, WAIT_REMIND_MS, waitKey, workingTabCount } from '../../src/renderer/tabs';
 
-vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e) }));
+vi.mock('../../src/main/logger', () => ({ log: () => undefined, errMsg: (e: unknown) => String(e), slowIoNote: () => null }));
 
 const tmp = mkdtempSync(join(tmpdir(), 'ctd-sessions-tabs-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
