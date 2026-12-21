@@ -14,3 +14,5 @@ docs/HANDOFF.md
 CEO_PROMPT.md
 analysis/
 m0/
+.claude/
+.vitest/
