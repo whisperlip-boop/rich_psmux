@@ -221,7 +221,7 @@ export async function readTail(file: string, maxBytes: number): Promise<string |
 
 /** 인증 정보처럼 보이는 값을 <redacted>로(진단 내보내기의 안전망: 지금 log()가 토큰을 쓰는 곳은 없다). */
 export function secretMask(s: string): string {
-  // 구분자 뒤 공백은 한 칸까지만(` ?`): 값이 빈 `token=` 다음 줄·다음 낱말을 가리지 않게. 따옴표 앞 `\`는 이스케이프된 JSON(`{\"accessToken\":\"x\"}`)
+  // 구분자 뒤 공백은 한 칸까지만(` ?`, KEY_QUOTED만 공백·탭 8개까지): 값이 빈 `token=` 다음 줄·다음 낱말을 가리지 않게. 따옴표 앞 `\`는 이스케이프된 JSON(`{\"accessToken\":\"x\"}`)
   return s
     .replace(/sk-ant-[A-Za-z0-9_-]+/g, '<redacted>')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '<redacted>')
@@ -235,19 +235,34 @@ export function secretMask(s: string): string {
     .replace(/\b(Bearer +)[A-Za-z0-9._~+/-]{16,}=*/g, '$1<redacted>')
     // 쿠키 값은 `a=1; b=2`처럼 이어지므로 줄 끝까지
     .replace(/\b((?:set-)?cookie\\?["']? ?[:=] ?)[^\r\n]+/gi, '$1<redacted>')
-    // 키워드에서 바로 시작한다(앞 낱말은 어차피 그대로 둔다): 긴 키(ENV_…_ACCESS_TOKEN)도 걸리고, 글자 줄에서 시작점마다 되짚지 않는다.
-    // 키워드 뒤 숫자 꼬리(token2, api_key_2)까지. 글자 꼬리는 받지 않는다(secretary, tokens)
-    .replace(/((?:token|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|passphrase|pwd|credentials?|private[_-]?key|access[_-]?key|api[_-]?key)(?:[_-]?\d{1,3})?)(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)/gi,
-      (m: string, k: string, sep: string, v: string, off: number, all: string) => {
-        // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
-        if (/tokens?$/i.test(k) && /^\d+$/.test(v)) return m;
-        // 앱이 스스로 남기는 이유 문구(usage.ts "credentials: file not found" 등)는 비밀이 아니다
-        if (/^credentials?$/i.test(k)) {
-          APP_CRED_REASON.lastIndex = off + k.length + sep.length;
-          if (APP_CRED_REASON.test(all)) return m;
-        }
-        return `${k}${sep}<redacted>`;
-      });
+    // 키 규칙은 두 번: 한 낱말 값(KEY_WORD) 다음에 따옴표 값·넓은 구분자(KEY_QUOTED). 뒤 단계는 <redacted>를 더할 뿐이라
+    // 넓은 매치가 다음 키를 먹어 그 값이 남는 일(password: "a token": "x")이 없다
+    .replace(KEY_WORD, keyValue)
+    .replace(KEY_QUOTED, keyValue);
+}
+
+// 키워드에서 바로 시작한다(앞 낱말은 어차피 그대로 둔다): 긴 키(ENV_…_ACCESS_TOKEN)도 걸리고, 글자 줄에서 시작점마다 되짚지 않는다.
+// 키워드 뒤 숫자 꼬리(token2, api_key_2)까지. 글자 꼬리는 받지 않는다(secretary, tokens)
+const SECRET_KEY = String.raw`((?:token|secret(?:[_-]?(?:access[_-]?)?key)?|password|passwd|passphrase|pwd|credentials?|private[_-]?key|access[_-]?key|api[_-]?key)(?:[_-]?\d{1,3})?)`;
+/** 구분자 뒤 공백 한 칸, 값은 한 낱말. */
+const KEY_WORD = new RegExp(String.raw`${SECRET_KEY}(\\?["']? ?[:=] ?\\?["']?)([^\s"',;&<\\]+)`, 'gi');
+/**
+ * 구분자 뒤 공백·탭 8개까지(줄 맞춤 `password:   x`, 줄바꿈은 넘지 않는다). 따옴표로 연 값은 닫는 따옴표까지(공백 포함, 이스케이프된
+ * 따옴표는 건너뛴다), 닫지 않았으면 줄 끝까지. 이스케이프된 JSON(\")은 \\\"가 값 안 따옴표·\"가 닫는 따옴표(\t 같은 한 겹 이스케이프는 값).
+ * 따옴표 분기는 서로 다른 첫 글자로만 갈려 되짚지 않는다(값 길이에 선형).
+ */
+const KEY_QUOTED = new RegExp(String.raw`${SECRET_KEY}(\\?["']? ?[:=][ \t]{0,8}\\?["']?)((?<=\\")(?:[^"\\\r\n]|\\\\(?:\\\\|\\"|[^"\\\r\n])|\\[^"\\\r\n])+|(?<=[^\\]")(?:[^"\\\r\n]|\\.)+|(?<=')(?:[^'\\\r\n]|\\.)+|[^\s"',;&<\\]+)`, 'gi');
+
+/** 키 규칙의 바꿈: 값만 가리고, 개수·앱 이유 문구는 남긴다. */
+function keyValue(m: string, k: string, sep: string, v: string, off: number, all: string): string {
+  // input_tokens=12 같은 개수는 값이 숫자뿐이라 남긴다
+  if (/tokens?$/i.test(k) && /^\d+$/.test(v)) return m;
+  // 앱이 스스로 남기는 이유 문구(usage.ts "credentials: file not found" 등)는 비밀이 아니다
+  if (/^credentials?$/i.test(k)) {
+    APP_CRED_REASON.lastIndex = off + k.length + sep.length;
+    if (APP_CRED_REASON.test(all)) return m;
+  }
+  return `${k}${sep}<redacted>`;
 }
 
 /** usage.ts가 쓰는 "credentials: …" 이유 문구의 시작(sticky: 값 자리에서만 본다). */

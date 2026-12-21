@@ -48,7 +48,9 @@ export function homeMask(home: string): (v: string) => string {
   if (!last) return (v) => v;
   const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // 이름 바로 뒤가 이름 글자면 다른 폴더(C:\Users\abc, ab.old, ab-old)라 가리지 않는다. 문장 끝 '.'·'-'는 이름이 아니다
-  const head = parts.map((p) => `${esc(p)}[\\\\/]+`).join('');
+  // 첫 이름이 빈 사용자 폴더(UNC·POSIX)는 구분자 줄의 첫 글자에서만 시작한다: 줄 가운데 시작점마다 끝까지 훑으면 긴 \ · / 줄에서 이차 시간.
+  // 이름 뒤의 구분자 줄은 그 이름이 맞은 곳에서 한 번만 훑으므로 선형
+  const head = parts.map((p) => `${p ? esc(p) : '(?<![\\\\/])'}[\\\\/]+`).join('');
   // MSYS·WSL 표기(/c/Users/…, /mnt/c/Users/…)도: 드라이브 문자는 사용자 폴더의 것
   const drive = /^[A-Za-z]:$/.test(parts[0] ?? '') ? `|(?:/mnt)?/${parts[0][0]}/${parts.slice(1).map((p) => `${esc(p)}/+`).join('')}` : '';
   // 8.3 형태는 부모가 두 단계 이상(C:\Users)일 때만: 부모가 없거나 드라이브뿐이면 `blocked ~5 s`·C:\PROGRA~1까지 가린다
@@ -56,6 +58,24 @@ export function homeMask(home: string): (v: string) => string {
   const path = `(?:${head}${drive})(?:${esc(last)}(?![A-Za-z0-9_~]|[.-][A-Za-z0-9_~])${short})`;
   // projects 아래 폴더 이름(claudeHome.projectDirName 규칙: 영숫자 아닌 글자 → '-')도. 이름에 영숫자가 없으면 이름이 드러나지 않아 뺀다
   const encoded = /[A-Za-z0-9]/.test(last) ? `|${[...parts, last].join('\\').replace(/[^A-Za-z0-9]/g, '-')}(?![A-Za-z0-9])` : '';
+  // 8.3 짧은 경로로 만든 projects 폴더 이름(C--Users-SOMEON-1-proj: '~'·'_'도 '-'): 위 short와 같은 조건·같은 shortcut.
+  // 짧은 이름 확장자(-ELS)는 이름에 '.'이 있을 때만: 없으면 뒤의 짧은 폴더 이름(-abc)까지 먹지 않게.
+  // 이름 앞 '-'(_someone → -SOMEO-1)는 받되 영숫자가 하나는 있어야 한다(C--Users---1은 그대로)
+  const encShort = short ? `|${[...parts, ''].join('\\').replace(/[^A-Za-z0-9]/g, '-')}-{0,5}[A-Za-z0-9][A-Za-z0-9-]{0,5}-\\d+${last.includes('.') ? '(?:-[A-Za-z0-9]{1,3})?' : ''}(?![A-Za-z0-9])` : '';
+  // 구분자까지 퍼센트 인코딩한 표기(C%3A%5CUsers%5Csomeone, C:%5CUsers…, %2F, 소문자 hex): 각 이름은 그대로 또는 인코딩한 꼴, 8.3 형태도.
+  // 이름 뒤 %20·%80-%FF(공백·영어 밖 글자)는 이름이 이어지는 것(다른 폴더)이라 가리지 않고, 그 밖의 %xx(%5C·%26·%22 등)는 경계다
+  const either = (s: string): string => {
+    let e = s;
+    try {
+      e = encodeURIComponent(s);
+    } catch { /* 짝 잃은 서로게이트: 인코딩한 꼴만 건너뛴다 */ }
+    return e === s ? esc(s) : `(?:${esc(s)}|${esc(e)})`;
+  };
+  // 구분자는 인코딩한 꼴·그대로인 꼴이 섞여도(VS Code URI file:///c%3A/Users/…). 모두 그대로인 경로는 앞의 path가 먼저 가린다.
+  // 첫 이름이 빈 사용자 폴더는 head와 같이 구분자 줄의 첫 글자에서만 시작한다(선형)
+  // 8.3 형태는 위 short와 같되 확장자에 '%'를 받지 않는다: 둘째 단계라 첫 단계가 넣은 %USERPROFILE%(SOME_O~1.%US…)를 먹지 않게
+  const shortPct = short ? '|[^\\\\/~.]{1,6}~\\d+(?:\\.[^\\\\/.\\s%]{1,3})?' : '';
+  const pct = `|${parts.map((p) => `${p ? either(p) : '(?<![\\\\/]|%5C|%2F)'}(?:%5C|%2F|[\\\\/])+`).join('')}(?:${either(last)}(?![A-Za-z0-9_~]|[.-][A-Za-z0-9_~]|%(?:20|[89A-F][0-9A-F]))${shortPct})`;
   // file URL의 퍼센트 인코딩 표기(file:///C:/Users/John%20Smith): 공백·영어 밖 글자가 든 이름일 때만 위 표기와 다르다
   const slashed = [...parts, last].join('/');
   let url = slashed;
@@ -63,8 +83,11 @@ export function homeMask(home: string): (v: string) => string {
     url = encodeURI(slashed);
   } catch { /* 짝 잃은 서로게이트가 든 이름: 이 표기만 건너뛰고 나머지 표기는 가린다 */ }
   const fileUrl = url !== slashed ? `|${esc(url)}(?![A-Za-z0-9_~%]|[.-][A-Za-z0-9_~])` : '';
+  // 1.1.7까지의 표기 먼저, 8.3 projects 이름·인코딩 구분자 표기는 둘째 단계: 둘째 단계는 가리기를 더할 뿐이라
+  // 붙어 있는 꼴(C:%5CUsers%5CSOME_O~1.C:\Users\some_one)에서 넓은 매치가 앞 표기를 먹어 이름이 남는 일이 없다
   const re = new RegExp(`${path}${encoded}${fileUrl}`, 'gi');
-  return (v) => v.replace(re, '%USERPROFILE%');
+  const re2 = new RegExp(`${encShort}${pct}`.slice(1), 'gi');
+  return (v) => v.replace(re, '%USERPROFILE%').replace(re2, '%USERPROFILE%');
 }
 
 /** 모든 줄에서 사용자 폴더를 가린다(app.log는 진단으로 공유될 수 있다). homedir 실패면 가리지 않는다. */

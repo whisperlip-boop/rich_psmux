@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { argvSummary, busyFresh, clearLockAcks, clearRunMarker, DIAG_LOG_TAIL_BYTES, diagnosticsText, HANG_WATCH_SRC, hangStep, type HangState, LAG_REPORT_GAP_MS, LAG_REPORT_MS, lagReportDue, listCrashDumps, lockAckReader, lockAckWriter, lockAnswer, lockNoAnswer, memSummary, metricsSummary, noteRunStart, pruneCrashDumps, readTail, retryLock, secretMask } from '../../src/main/diag';
+import { homeMask } from '../../src/main/logger';
 
 const logs: string[] = [];
 vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
@@ -66,6 +67,109 @@ describe('argvSummary', () => {
       .toBe(JSON.stringify(['file:///%USERPROFILE%/a.txt', 'file:///%USERPROFILE%', 'file:///C:/Users/John%20Smith2/x', '%USERPROFILE%\\b']));
     expect(argvSummary(['file:///C:/Users/%ED%99%8D%EA%B8%B8%EB%8F%99/x', 'file:///C:/Users/%ed%99%8d%ea%b8%b8%eb%8f%99/y'], 'C:\\Users\\홍길동'))
       .toBe(JSON.stringify(['file:///%USERPROFILE%/x', 'file:///%USERPROFILE%/y']));
+  });
+
+  it('masks the projects folder name built from the 8.3 short path; other encoded names stay', () => {
+    const home = 'C:\\Users\\someone';
+    expect(argvSummary(['projects\\C--Users-SOMEON-1-proj\\a.jsonl', 'c--users-someon-12', 'C--Users-SOME-O-1-x', 'C--Users-SOMEON-1-abc'], home))
+      .toBe(JSON.stringify(['projects\\%USERPROFILE%-proj\\a.jsonl', '%USERPROFILE%', '%USERPROFILE%-x', '%USERPROFILE%-abc']));
+    // 짧은 이름 확장자(-ELS)는 이름에 '.'이 있을 때만
+    expect(argvSummary(['C--Users-SOMEON-1-ELS-proj', 'C--Users-SOMEON-1-proj'], 'C:\\Users\\someone.else'))
+      .toBe(JSON.stringify(['%USERPROFILE%-proj', '%USERPROFILE%-proj']));
+    const keep = ['C--Users-Public-proj', 'C--Users-SOMEON-1x', 'D--Users-SOMEON-1-proj', 'C--Users-someone2-x', 'C--Users--1', 'build-1', 'C--Users-SOMEONX-1'];
+    expect(argvSummary(keep, home)).toBe(JSON.stringify(keep));
+    // 영숫자 아닌 글자로 시작하는 이름(_someone → _SOMEO~1 → -SOMEO-1)
+    expect(argvSummary(['C--Users--SOMEO-1-proj', 'C--Users---AB-2'], 'C:\\Users\\_someone')).toBe(JSON.stringify(['%USERPROFILE%-proj', '%USERPROFILE%']));
+    const keepDash = ['C--Users--1', 'C--Users---1', 'C--Users------1-x', 'a -- b-1', 'C--Users--', 'x--y-1'];
+    expect(argvSummary(keepDash, 'C:\\Users\\_someone')).toBe(JSON.stringify(keepDash));
+    // 부모가 드라이브뿐이면 짧은 형태를 보지 않는다(path 쪽과 같은 규칙)
+    expect(argvSummary(['C--PROGRA-1-x'], 'C:\\x')).toBe(JSON.stringify(['C--PROGRA-1-x']));
+  });
+
+  it('masks the profile path with percent-encoded separators (%5C, %2F, %3A, either hex case)', () => {
+    const home = 'C:\\Users\\someone';
+    expect(argvSummary([
+      'C:%5CUsers%5Csomeone%5Cx', 'c%3a%5cusers%5csomeone', 'C%3A%2FUsers%2Fsomeone%2Fx', 'C:%5C%5CUsers%5C%5Csomeone%5C%5Cx',
+      '?p=C%3A%5CUsers%5Csomeone%26q=1', 'C%3A%5CUsers%5CSOMEON~1%5Cx', 'C%3A%5CUsers%5Csomeone.', 'C%3A%5CUsers%5Csomeone%22',
+    ], home)).toBe(JSON.stringify([
+      '%USERPROFILE%%5Cx', '%USERPROFILE%', '%USERPROFILE%%2Fx', '%USERPROFILE%%5C%5Cx',
+      '?p=%USERPROFILE%%26q=1', '%USERPROFILE%%5Cx', '%USERPROFILE%.', '%USERPROFILE%%22',
+    ]));
+    // 이름이 이어지는 꼴(글자·%20·영어 밖 글자 바이트)·다른 드라이브·다른 폴더는 그대로
+    const keep = ['C%3A%5CUsers%5Csomeone2', 'C%3A%5CUsers%5Csomeone%20else', 'C%3A%5CUsers%5Csomeone%C3%A9', 'C%3A%5CUsers%5Csomeone.old',
+      'D%3A%5CUsers%5Csomeone', 'C%3A%5CUsers%5CPublic', 'C%3A%5CUserssomeone', 'C%3AUsers%5Csomeone'];
+    expect(argvSummary(keep, home)).toBe(JSON.stringify(keep));
+    // 이름 자체가 인코딩된 꼴(공백·영어 밖 글자)
+    expect(argvSummary(['C%3A%5CUsers%5CJohn%20Smith%5Cx', 'C%3A%5CUsers%5CJohn%20Smith2', 'C%3A%5CUsers%5CJohn%20Smith%20Jr'], 'C:\\Users\\John Smith'))
+      .toBe(JSON.stringify(['%USERPROFILE%%5Cx', 'C%3A%5CUsers%5CJohn%20Smith2', 'C%3A%5CUsers%5CJohn%20Smith%20Jr']));
+    expect(argvSummary(['C%3A%5CUsers%5C%ed%99%8d%ea%b8%b8%eb%8f%99%5Cx'], 'C:\\Users\\홍길동')).toBe(JSON.stringify(['%USERPROFILE%%5Cx']));
+    // 그대로인 구분자와 섞인 꼴(VS Code URI의 file:///c%3A/Users/…)
+    expect(argvSummary(['file:///c%3A/Users/someone/proj', 'C%3A\\Users\\someone', 'C:%5CUsers\\someone', 'C:/Users%2Fsomeone'], home))
+      .toBe(JSON.stringify(['file:///%USERPROFILE%/proj', '%USERPROFILE%', '%USERPROFILE%', '%USERPROFILE%']));
+    expect(argvSummary(['file:///c%3A/Users/John%20Smith/x'], 'C:\\Users\\John Smith')).toBe(JSON.stringify(['file:///%USERPROFILE%/x']));
+    // 짝 잃은 서로게이트가 든 이름: 던지지 않고 인코딩하지 않은 이름의 꼴은 가린다
+    expect(argvSummary(['C%3A%5CUsers%5Cab\uD800c%5Cx'], 'C:\\Users\\ab\uD800c')).toBe(JSON.stringify(['%USERPROFILE%%5Cx']));
+  });
+
+  it('homeMask stays linear on long runs of encoded separators and 8.3-like digits', () => {
+    const hide = homeMask('C:\\Users\\someone');
+    // 1 MiB에 2 s: 선형이면 15 ms 안팎(부하에도 10배 넘게 여유), 이차면 수 분(상한 없는 %2F 반복은 4만 자에 0.27 s였다)
+    const MB1 = 1024 * 1024;
+    const LIMIT_MS = 2000;
+    for (const unit of ['%5C', 'C%3A%5C', 'C%3A/', 'C%3A%5CUsers', 'C--Users-a-1b', '1', 'C:\\Users\\', '%2F']) {
+      const run = unit.repeat(Math.ceil(MB1 / unit.length));
+      const t0 = performance.now();
+      expect(hide(run)).toBe(run);
+      expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+    }
+    for (const run of [`C%3A%5CUsers${'%5C'.repeat(MB1 / 3)}x`, `C--Users-a-${'1'.repeat(MB1)}x`, `C--Users-${'-'.repeat(MB1)}x`, 'C--Users--'.repeat(MB1 / 10), `C--Users--a-${'1'.repeat(MB1)}x`]) {
+      const t0 = performance.now();
+      expect(hide(run)).toBe(run);
+      expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+    }
+    // 첫 이름이 빈 POSIX 폴더: 인코딩 구분자 반복 상한이 없으면 시작점마다 끝까지 훑는다
+    const run = '%2F'.repeat(MB1 / 3);
+    const t0 = performance.now();
+    expect(homeMask('/home/me')(run)).toBe(run);
+    expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+    expect(homeMask('/home/me')('x=%2Fhome%2Fme%2Fa')).toBe('x=%USERPROFILE%%2Fa');
+  });
+
+  it('homeMask stays linear when the home starts with a separator (UNC, POSIX) and still masks those homes', () => {
+    // 128 KiB에 2 s: 선형이면 1 ms 안팎, 구분자 반복 상한이 없으면 시작점마다 끝까지 훑어 수 초 이상(32 KiB에 0.8 s였다)
+    const KB128 = 128 * 1024;
+    const LIMIT_MS = 2000;
+    for (const [home, run] of [['\\\\server\\share\\someone', '\\'.repeat(KB128)], ['\\\\server\\share\\someone', '/'.repeat(KB128)], ['/home/me', '/'.repeat(KB128)],
+      ['\\\\server\\share\\someone', '%5C'.repeat(KB128 / 3)], ['/home/me', '%2F/'.repeat(KB128 / 4)], ['/home/me', `/home${'/'.repeat(KB128)}x`]]) {
+      const hide = homeMask(home);
+      const t0 = performance.now();
+      expect(hide(run)).toBe(run);
+      expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+    }
+    const unc = homeMask('\\\\server\\share\\someone');
+    expect(unc('a \\\\server\\share\\someone\\x b \\\\\\\\server\\\\share\\\\someone\\\\y c //server/share/someone/z')).toBe('a %USERPROFILE%\\x b %USERPROFILE%\\\\y c %USERPROFILE%/z');
+    expect(unc('\\\\server\\share\\someone2 \\\\server\\other\\someone')).toBe('\\\\server\\share\\someone2 \\\\server\\other\\someone');
+    expect(homeMask('/home/me')('cd /home/me/x //home//me/y')).toBe('cd %USERPROFILE%/x %USERPROFILE%/y');
+  });
+
+  it('homeMask never leaves a form unmasked that the plain rules mask: a glued 8.3-encoded or %-encoded form does not swallow it', () => {
+    expect(homeMask('C:\\Users\\some_one')('C:%5CUsers%5CSOME_O~1.C:\\Users\\some_one')).toBe('%USERPROFILE%.%USERPROFILE%');
+    expect(homeMask('C:\\Users\\someone.else')('C--Users-SOMEON-1-xC:\\Users\\someone.else')).toBe('%USERPROFILE%%USERPROFILE%');
+    expect(homeMask('C:\\Users\\someone')('C%3A%5CUsers%5CSOMEON~1C:\\Users\\someone\\x')).toBe('%USERPROFILE%%USERPROFILE%\\x');
+  });
+
+  it('homeMask masks any number of separators in a row (9 and 16), plain and percent-encoded, for drive, POSIX and UNC homes', () => {
+    for (const n of [9, 16]) {
+      const b = '\\'.repeat(n);
+      const s = '/'.repeat(n);
+      expect(homeMask('C:\\Users\\someone')(`a C:${b}Users${b}someone\\x b C:${s}Users${s}someone`)).toBe('a %USERPROFILE%\\x b %USERPROFILE%');
+      expect(homeMask('/home/me')(`a ${s}home${s}me/x b ${b}home${b}me`)).toBe('a %USERPROFILE%/x b %USERPROFILE%');
+      expect(homeMask('\\\\server\\share\\someone')(`a ${b}server${b}share${b}someone\\x b ${s}server${s}share${s}someone`)).toBe('a %USERPROFILE%\\x b %USERPROFILE%');
+      const e = '%5C'.repeat(n);
+      expect(homeMask('C:\\Users\\someone')(`C%3A${e}Users${e}someone%5Cx`)).toBe('%USERPROFILE%%5Cx');
+      expect(homeMask('/home/me')(`${'%2F'.repeat(n)}home${'%2f'.repeat(n)}me%2Fx`)).toBe('%USERPROFILE%%2Fx');
+      expect(homeMask('\\\\server\\share\\someone')(`${e}server${e}share${e}someone`)).toBe('%USERPROFILE%');
+    }
   });
 });
 
@@ -471,6 +575,65 @@ describe('diagnostics export', () => {
     expect(masked).toContain('-xhttp://me:<redacted>@proxy');
     expect(out).toContain('the bearer of bad news');
     expect(out).toContain('Bearer short');
+  });
+
+  it('secretMask redacts the whole quoted value with spaces (double, single, escaped quotes, escaped JSON) and stops at the line end', () => {
+    expect(secretMask('password: "two words"')).toBe('password: "<redacted>"');
+    expect(secretMask("password: 'two words' end")).toBe("password: '<redacted>' end");
+    expect(secretMask('"password":"a b","token":"c d","x":1')).toBe('"password":"<redacted>","token":"<redacted>","x":1');
+    expect(secretMask('password="a b" token=\'c d\' next words')).toBe('password="<redacted>" token=\'<redacted>\' next words');
+    // 값 안의 이스케이프된 따옴표·역슬래시
+    expect(secretMask(String.raw`password: "say \"hi there\" now" end`)).toBe('password: "<redacted>" end');
+    expect(secretMask(String.raw`password: 'it\'s a secret' end`)).toBe("password: '<redacted>' end");
+    expect(secretMask(String.raw`password: "ends with \\" end`)).toBe('password: "<redacted>" end');
+    // 이스케이프된 JSON 안(따옴표는 \", 값 안 따옴표는 \\\")
+    expect(secretMask(String.raw`{\"password\":\"two words\",\"x\":1}`)).toBe(String.raw`{\"password\":\"<redacted>\",\"x\":1}`);
+    expect(secretMask(String.raw`{\"password\":\"a \\\"b c\\\" d\",\"x\":1}`)).toBe(String.raw`{\"password\":\"<redacted>\",\"x\":1}`);
+    expect(secretMask(String.raw`{\"password\":\"a\\\\\",\"x\":1}`)).toBe(String.raw`{\"password\":\"<redacted>\",\"x\":1}`);
+    expect(secretMask(String.raw`{\"password\":\"abc\tdef g\nh\",\"x\":1}`)).toBe(String.raw`{\"password\":\"<redacted>\",\"x\":1}`);
+    // 닫는 따옴표가 없으면 줄 끝까지(다음 줄은 그대로, CRLF도)
+    expect(secretMask('password: "two words and more\nnext line stays')).toBe('password: "<redacted>\nnext line stays');
+    expect(secretMask("token='a b\r\nnext line stays")).toBe("token='<redacted>\r\nnext line stays");
+    // 빈 값·개수·앱 이유 문구·비슷한 낱말은 그대로
+    const keep = ['password: ""', '"input_tokens": "12"', 'credentials: "file not found"', 'tokens: "a b"', 'secretary: "bob smith"', 'the password is "two words"'].join('\n');
+    expect(secretMask(keep)).toBe(keep);
+    const out = secretMask('password: "two words"\ntoken=\'x y\'');
+    expect(secretMask(out)).toBe(out); // 두 번 걸러도 같다
+  });
+
+  it('secretMask never shows a value the one-word rule hides: a wider value or separator does not swallow the next key', () => {
+    for (const line of [
+      'password: "abc token": "hunter2"', "password='abc secret'=hunter2", // S1: 따옴표 값이 다음 키를 먹는 꼴
+      'pwd:  token="hunter2"', 'password:  token: hunter2', 'secret:\tAPI_TOKEN = hunter2', // S2: 넓은 구분자 뒤 다음 키
+      'credentials: "token expired, password=hunter2 and more', 'credentials: "file not found token": "hunter2"', // S3: 앱 이유 문구 안
+    ]) expect(secretMask(line), line).not.toContain('hunter2');
+  });
+
+  it('secretMask allows up to 8 spaces or tabs after the separator; an empty value still leaves the next line alone', () => {
+    expect(secretMask('token:  "a b"')).toBe('token:  "<redacted>"');
+    expect(secretMask('password:\t\thunter2 next')).toBe('password:\t\t<redacted> next');
+    expect(secretMask('api_key =        k3y')).toBe('api_key =        <redacted>');
+    expect(secretMask('"password":   "a b", "x": 1')).toBe('"password":   "<redacted>", "x": 1');
+    const keep = ['token:  \nnext line stays', 'tokens:   5', 'input_token:    12', 'the password  is long', 'secretary:   bob', 'credentials:   file not found', `password:${' '.repeat(9)}far`].join('\n');
+    expect(secretMask(keep)).toBe(keep);
+  });
+
+  it('secretMask stays linear on long quoted values and runs of quoted keys', () => {
+    // 1 MiB에 2 s: 선형이면 가장 느린 것(콜백이 많은 token=" 줄)도 70 ms 안팎이라 부하에도 10배 넘게 여유, 이차면 수 분
+    const MB1 = 1024 * 1024;
+    const LIMIT_MS = 2000;
+    for (const [run, want] of [
+      [`password: "${'a b\\"'.repeat(MB1 / 4)}`, 'password: "<redacted>'],
+      [`{\\"password\\":\\"${'a \\\\\\"'.repeat(MB1 / 6)}`, '{\\"password\\":\\"<redacted>'],
+      [`{\\"password\\":\\"${'\\t a\\\\b'.repeat(MB1 / 7)}`, '{\\"password\\":\\"<redacted>'],
+      // 값마다 다음 키 앞 따옴표에서 끝난다: token="token= 짝마다 하나
+      ['token="'.repeat(150_000), 'token="<redacted>"'.repeat(75_000)],
+      [`token='${"\\'".repeat(MB1 / 2)}`, "token='<redacted>"],
+    ]) {
+      const t0 = performance.now();
+      expect(secretMask(run)).toBe(want);
+      expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+    }
   });
 
   it('diagnosticsText keeps the section order, marks missing parts and masks profile paths and secrets', () => {
