@@ -125,6 +125,24 @@ describe('add-on usage relay', () => {
     r.dispose();
   });
 
+  it('refresh delivers the same value twice (usage:update event + invoke reply, different objects): one emit; a changed value still emits', () => {
+    const got: UsageDto[] = [];
+    const r = createUsageRelay((u) => got.push(u));
+    const mk = (pct: number): UsageDto => dto({ fiveHour: { pct, resetsAt: T0 + 3600_000 }, model: { label: 'M', pct: 5, resetsAt: null } });
+    r.set(mk(50));
+    r.set(mk(50));
+    expect(got).toHaveLength(1);
+    r.set(mk(51));
+    expect(got).toHaveLength(2);
+    r.set(mk(51));
+    expect(got).toHaveLength(2);
+    r.set(null);
+    r.set(mk(51)); // after a clear the same value is new again
+    expect(got).toHaveLength(3);
+    expect(vi.getTimerCount()).toBe(1);
+    r.dispose();
+  });
+
   it('a new set() re-arms the timer (the old expiry no longer fires) and dispose() stops it', () => {
     const got: UsageDto[] = [];
     const r = createUsageRelay((u) => got.push(u));
