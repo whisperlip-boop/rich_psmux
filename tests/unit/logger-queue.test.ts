@@ -30,6 +30,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'log-queue-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   gate.calls = 0;
   gate.delayMs = 0;
   gate.hold = null;
@@ -53,6 +54,8 @@ const untilCalls = async (k: number): Promise<void> => {
 describe('app log queue', () => {
   it('1000 log() calls return in < 200 ms while each append takes 3 s; after flushLog the file holds them in call order', async () => {
     const { L, file } = await fresh();
+    // 로거는 묶음이 1 s를 넘으면 자기 경고 줄(과 그 줄을 쓰는 묶음)을 더한다: 줄 수·쓰기 횟수가 부하에 따라 달라지지 않게 Date.now를 고정한다
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     gate.delayMs = 3000;
     let spent = 0;
@@ -155,11 +158,35 @@ describe('app log queue', () => {
     L.flushLogSync();
     expect(existsSync(join(dir, 'app.1.log'))).toBe(false);
     release();
-    await L.flushLog();
+    // 부하로 쓰기가 FLUSH_WAIT_MS(3 s)를 넘으면 flushLog는 false로 먼저 돌아온다: 쓰기가 정말 끝날 때까지 다시 기다린다
+    while (!(await L.flushLog()));
     const all = [...lines(join(dir, 'app.1.log')), ...lines(file)];
     expect(all.filter((l) => l === 'old')).toHaveLength(OLD);
     expect(all.filter((l) => / \[info\] [ab]$/.test(l))).toHaveLength(2);
   });
+
+  // 종료 겹침: 옛 인스턴스와 새 인스턴스가 같은 app.log를 쓴다(각자 모듈 상태 = 각자 크기 계산). 둘 다 시작할 때 5 MB 넘는 파일을 본다
+  for (const syncSecond of [false, true]) {
+    it(`two instances on one app.log (${syncSecond ? 'second writes sync' : 'second writes async'}): the second does not rotate again, app.1.log keeps the old lines`, async () => {
+      const A = await fresh();
+      const OLD = 1_400_000; // 'old\n' x OLD = 5.6 MB > 5 MB
+      writeFileSync(A.file, 'old\n'.repeat(OLD));
+      A.L.initLogger(A.dir);
+      vi.resetModules();
+      const B = await import('../../src/main/logger');
+      B.initLogger(A.dir); // A가 아직 교체하기 전: 둘 다 5 MB 넘는 크기를 안다
+      A.L.log('info', 'from A');
+      await A.L.flushLog(); // A가 교체하고 새 app.log에 쓴다
+      expect(lines(join(A.dir, 'app.1.log')).filter((l) => l === 'old')).toHaveLength(OLD);
+      B.log('info', 'from B');
+      if (syncSecond) B.flushLogSync();
+      else while (!(await B.flushLog()));
+      const all = [...lines(join(A.dir, 'app.1.log')), ...lines(A.file)];
+      expect(all.filter((l) => l === 'old')).toHaveLength(OLD); // 두 번째 교체가 app.1.log를 덮어썼다면 여기서 줄어든다
+      expect(lines(A.file).some((l) => l === 'old')).toBe(false);
+      expect(all.filter((l) => / \[info\] from [AB]$/.test(l))).toHaveLength(2);
+    });
+  }
 
   it('flushLog gives up after FLUSH_WAIT_MS when the append never finishes and says so (false); a finished flush says true', async () => {
     const { L } = await fresh();
@@ -182,12 +209,13 @@ describe('app log queue', () => {
 
   it('a single line longer than the cap with no write in flight still gets its "lines dropped" line written, and logging resumes', async () => {
     const { L, file } = await fresh();
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000); // 느림 경고 줄이 끼지 않게(위 첫 테스트와 같은 이유)
     L.log('info', 'z'.repeat(L.QUEUE_MAX_CHARS + 1));
     // flushLog 없이 다음 차례들만 돈다: 표시 줄 쓰기가 스스로 시작돼야 한다
     for (let i = 0; i < 5 && gate.calls < 1; i++) await new Promise((r) => setImmediate(r));
     expect(gate.calls).toBe(1);
     L.log('info', 'after');
-    await L.flushLog();
+    while (!(await L.flushLog())); // 3 s 상한에 걸리면 다시 기다린다
     const got = lines(file);
     expect(got).toHaveLength(2);
     expect(got[0]).toMatch(/ \[warn\] log: 1 lines dropped \(write queue full\)$/);

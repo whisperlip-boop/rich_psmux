@@ -2,7 +2,7 @@
 // 쓰기는 main 스레드를 막지 않게 비동기(줄을 모아 한 번에 하나씩 이어 쓰기). 종료 경로는 flushLogSync로 남은 줄을 쓴다.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { appendFile, rename } from 'node:fs/promises';
+import { appendFile, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -155,10 +155,16 @@ async function writeBatch(file: string, text: string, noteOnly: boolean): Promis
   const t0 = Date.now();
   const before = size;
   // 5MB를 넘었으면 app.1.log로 교체. 실패하면 다음 묶음에서 다시 시도(파일이 없으면 크기만 0으로)
+  // 교체 전에 실제 크기를 다시 본다: 종료 겹침 때 다른 인스턴스가 이미 교체했으면 또 교체해 app.1.log를 덮어쓰지 않는다
   if (size > MAX_BYTES) {
     try {
-      await rename(file, rotated(file));
-      size = 0;
+      const real = (await stat(file)).size;
+      if (real > MAX_BYTES) {
+        await rename(file, rotated(file));
+        size = 0;
+      } else {
+        size = real;
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') size = 0;
     }
@@ -197,11 +203,19 @@ export function flushLogSync(): void {
   const text = takeBatch();
   try {
     // 비동기 묶음이 쓰는 중이면 교체하지 않는다: 그 묶음의 rename이 뒤에 와서 방금 만든 app.1.log를 덮어쓸 수 있다
+    // 실제 크기를 다시 본다(writeBatch와 같은 이유: 다른 인스턴스가 이미 교체했을 수 있음)
     if (!writing && size > MAX_BYTES) {
-      renameSync(logFile, rotated(logFile));
-      size = 0;
+      const real = statSync(logFile).size;
+      if (real > MAX_BYTES) {
+        renameSync(logFile, rotated(logFile));
+        size = 0;
+      } else {
+        size = real;
+      }
     }
-  } catch { /* 다음에 다시 */ }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') size = 0; // 파일 없음: 다음 줄이 새로 만든다. 그 밖은 다음에 다시
+  }
   try {
     appendFileSync(logFile, text);
     size += Buffer.byteLength(text);
