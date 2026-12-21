@@ -124,6 +124,42 @@ describe('re-apply episode counter', () => {
     expect(calls).toEqual([120, 119, 120, 120]);
     expect(f.lead().width).toBe(120);
   });
+
+  it('both restores fail on the last attempt of the episode: the next refresh restores the one-column-narrow pane, without another nudge, and the extra attempts are bounded', async () => {
+    const f = fake(['%0 @0 80 40 0 1 claude']);
+    const failures = f.raw.paneOpFailures as Map<string, number>;
+    failures.set('size %0', 2); // the last attempt of the episode
+    const calls: number[] = [];
+    let restoreOk = false;
+    const base = f.sim.onResize;
+    f.sim.onResize = (win, x, y) => {
+      calls.push(x);
+      if (calls.length === 1) return true; // same size ignored: width unchanged
+      if (x === 120 && !restoreOk) return false; // every restore after the nudge fails
+      return base(win, x, y);
+    };
+    await f.reapply();
+    expect(calls).toEqual([120, 119, 120, 120]);
+    expect(f.lead().width).toBe(119);
+    restoreOk = true;
+    const n = f.resizes();
+    await f.reapply();
+    expect(f.lead().width).toBe(120);
+    expect(calls.slice(4)).toEqual([120]); // restore only, no nudge
+    expect(f.resizes()).toBe(n + 1);
+    await f.reapply();
+    expect(f.resizes()).toBe(n + 1); // fixed: nothing more
+
+    // a restore that keeps failing is retried only a bounded number of times
+    const g = fake(['%0 @0 80 40 0 1 claude']);
+    (g.raw.paneOpFailures as Map<string, number>).set('size %0', 2);
+    let k = 0;
+    const gBase = g.sim.onResize;
+    g.sim.onResize = (win, x, y) => (++k === 1 ? true : x === 120 ? false : gBase(win, x, y));
+    for (let i = 0; i < 12; i++) await g.reapply();
+    expect(g.lead().width).toBe(119);
+    expect(g.resizes()).toBe(4 + 3); // first attempt (nudge) + 3 restore-only attempts
+  });
 });
 
 describe('needsReapply rows', () => {
@@ -161,5 +197,34 @@ describe('break-pane retry after giving up', () => {
     expect((f.raw.panes as Map<string, PaneInfo>).get('%1')).toMatchObject({ windowId: '@9', windowPanes: 1, width: 100, height: 30 });
     expect(f.sim.sent.slice(before)).toContain('resize-window -t @9 -x 100 -y 30'); // 분리된 팀원이 카드 크기를 받는다
     expect((f.raw.breakRetryAt as Map<string, number>).size).toBe(0);
+  });
+
+  it('stops after 10 slow retries with one warn line; a removed pane (new episode) starts a fresh count', async () => {
+    const f = fake(['%0 @0 80 40 0 2 claude', '%1 @0 40 40 0 2 claude']);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const breaks = (): number => f.sim.sent.filter((c) => c.startsWith('break-pane')).length;
+    const gaveUp = (): number => logs.filter((l) => /break-pane %1.*no more retries/.test(l)).length;
+    logs.length = 0;
+    for (let i = 0; i < 3; i++) await f.refresh(); // 3 failed attempts: giving up
+    for (let i = 0; i < 10; i++) {
+      now += 30_000;
+      await f.refresh();
+    }
+    expect(breaks()).toBe(13); // 3 + 10 retries
+    expect(gaveUp()).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      now += 30_000;
+      await f.refresh();
+    }
+    expect(breaks()).toBe(13); // no more retries
+    expect(gaveUp()).toBe(1);
+    expect((f.raw.breakRetryAt as Map<string, number>).size).toBe(0);
+    // the pane goes away and a new one with the same id shows up: fresh count
+    f.sim.rows = ['%0 @0 80 40 0 1 claude'];
+    await f.refresh();
+    f.sim.rows = ['%0 @0 80 40 0 2 claude', '%1 @0 40 40 0 2 claude'];
+    await f.refresh();
+    expect(breaks()).toBe(14);
   });
 });

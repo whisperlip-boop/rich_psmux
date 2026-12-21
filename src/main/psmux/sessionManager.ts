@@ -125,6 +125,8 @@ const MAX_PANE_OP_ATTEMPTS = 3;
 const DEAD_RETRY_MS = 30000;
 /** 창 분리를 MAX_PANE_OP_ATTEMPTS번 실패한 칸을 다시 시도하는 간격(포기한 채면 리드 창에 남은 팀원 칸이 카드 크기를 끝내 못 받음). */
 const BREAK_RETRY_MS = 30000;
+/** 포기한 뒤의 느린 재시도 상한(약 5분). 넘으면 칸이 사라질 때까지 더 하지 않는다. */
+const BREAK_RETRY_MAX = 10;
 const HOOK_POLL_MS = 700;
 /** captureText 시간 제한·돌려줄 최대 줄 수. */
 const CAPTURE_TIMEOUT_MS = 2000;
@@ -820,7 +822,11 @@ export class TabSession extends EventEmitter {
         const b = await this.cmd(`break-pane -d -s ${id}`);
         this.notePaneOp(`break ${id}`, b.ok, `break-pane ${id}`, b.lines);
         if (this.canRetry(`break ${id}`)) this.breakRetryAt.delete(id);
-        else this.breakRetryAt.set(id, Date.now() + BREAK_RETRY_MS);
+        else if ((this.paneOpFailures.get(`break ${id}`) ?? 0) >= MAX_PANE_OP_ATTEMPTS + BREAK_RETRY_MAX) {
+          // 느린 재시도도 한도를 채웠다: 더 하지 않는다(칸이 사라지면 diff.removed가 횟수를 지워 새로 센다)
+          this.breakRetryAt.delete(id);
+          log('warn', `[${this.session}] break-pane ${id} still failing after ${BREAK_RETRY_MAX} retries; no more retries`);
+        } else this.breakRetryAt.set(id, Date.now() + BREAK_RETRY_MS);
       }
       const r2 = await this.cmd(`list-panes -s -t ${this.session} -F ${LIST_PANES_FORMAT}`);
       const l2 = r2.ok ? parseListPanes(r2.lines) : [];
@@ -952,18 +958,23 @@ export class TabSession extends EventEmitter {
    * 창에 혼자 남았는데 크기가 카드가 원한 크기와 다른 칸에 크기를 다시 적용한다(팀원이 리드 창을 나눴다가 떠난 뒤 등, 기준은 needsReapply).
    * 구간(카드 크기 변경 또는 창을 같이 쓰는 칸으로 보인 뒤부터)마다 성공 여부와 관계없이 최대 MAX_PANE_OP_ATTEMPTS번:
    * 다시 적용할 때마다 무언가 칸을 또 좁히더라도 2초마다 끝없이 반복하지 않는다.
+   * 예외: 한도를 채운 뒤에도 칸이 정확히 한 열 좁으면(줄이기 뒤 되돌리기 실패) 되돌리기만 최대 MAX_PANE_OP_ATTEMPTS번 더 한다.
    */
   private async reapplyNarrowed(): Promise<void> {
     for (const p of [...this.panes.values()]) {
       const op = `size ${p.paneId}`;
       if (p.windowPanes > 1) continue; // 구간 초기화는 refreshOnce가 분리 전 목록으로 한다
       const want = this.desired.get(p.paneId);
-      if (!want || !needsReapply(p, want) || !this.canRetry(op)) continue;
+      if (!want || !needsReapply(p, want)) continue;
+      // 구간의 마지막 시도가 한 열 줄인 채 끝났으면(되돌리기 실패) 다음 refresh에서 되돌리기만 다시 한다(줄이지 않음, 최대 MAX_PANE_OP_ATTEMPTS번 더)
+      const used = this.paneOpFailures.get(op) ?? 0;
+      const restoreOnly = used >= MAX_PANE_OP_ATTEMPTS;
+      if (restoreOnly && (p.width !== want.cols - 1 || used >= 2 * MAX_PANE_OP_ATTEMPTS)) continue;
       let got = await this.applySize(p.paneId);
       let step = 'resize-window';
       // psmux가 혼자 남은 칸을 창 크기로 넓히지 않고 같은 크기 resize-window를 무시할 때 대비: 한 열 줄였다 되돌린다
       // (resize-pane -x는 psmux에서 동작하지 않음, README 실측 표)
-      if (got && needsReapply(got, want) && this.desired.get(p.paneId) === want) {
+      if (!restoreOnly && got && needsReapply(got, want) && this.desired.get(p.paneId) === want) {
         await this.cmd(`resize-window -t ${got.windowId} -x ${want.cols - 1} -y ${want.rows}`);
         got = await this.applySize(p.paneId);
         // 되돌리기가 실패해 한 열 좁은 채면 한 번 더 되돌린다(구간의 마지막 시도면 카드 크기가 바뀔 때까지 좁은 채 남음)
@@ -975,8 +986,8 @@ export class TabSession extends EventEmitter {
       const n = (this.paneOpFailures.get(op) ?? 0) + 1;
       this.paneOpFailures.set(op, n);
       const fixed = !needsReapply(got, want);
-      const end = n >= MAX_PANE_OP_ATTEMPTS ? (fixed ? ', limit reached' : ', giving up') : '';
-      log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId} (${n}/${MAX_PANE_OP_ATTEMPTS}): ${p.width}x${p.height} want ${want.cols}x${want.rows}, ${fixed ? `fixed by ${step}` : `still ${got.width}x${got.height}`}${end}`);
+      const end = n >= MAX_PANE_OP_ATTEMPTS ? (fixed ? (n > MAX_PANE_OP_ATTEMPTS ? ', restored' : ', limit reached') : got.width === want.cols - 1 && n < 2 * MAX_PANE_OP_ATTEMPTS ? ', one column narrow: restore again next refresh' : ', giving up') : '';
+      log('info', `[${this.session}] re-apply size ${p.paneId} ${p.windowId} (${n}/${n > MAX_PANE_OP_ATTEMPTS ? 2 * MAX_PANE_OP_ATTEMPTS : MAX_PANE_OP_ATTEMPTS}): ${p.width}x${p.height} want ${want.cols}x${want.rows}, ${fixed ? `fixed by ${step}` : `still ${got.width}x${got.height}`}${end}`);
     }
   }
 
