@@ -74,7 +74,11 @@ export function createUsageRelay(emit: (u: UsageDto) => void): { set(u: UsageDto
       // 정리된 뒤(오류로 끈 추가 기능)에 늦게 온 값은 받지 않는다: 타이머를 다시 걸지 않게
       if (disposed) return;
       // 같은 값이 또 오면 알리지 않는다: ↻ 뒤에 본체가 usage:update로 한 번, 응답(refreshUsage 반환)으로 한 번 같은 값을 주기 때문
-      if (u && last && JSON.stringify(u) === JSON.stringify(last)) return;
+      // 그 사이 창이 지났는데 타이머가 아직 안 깼으면(절전 뒤 등) 지난 창을 null로 바꾼 값을 지금 한 번 알린다
+      if (u && last && JSON.stringify(u) === JSON.stringify(last)) {
+        if (get() !== sent) send();
+        return;
+      }
       last = u;
       send();
       arm();

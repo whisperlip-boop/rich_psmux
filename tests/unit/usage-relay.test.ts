@@ -143,6 +143,24 @@ describe('add-on usage relay', () => {
     r.dispose();
   });
 
+  it('a duplicate value after a window expired (timer late, e.g. after a suspend) re-sends the live value once', () => {
+    const got: UsageDto[] = [];
+    const r = createUsageRelay((u) => got.push(u));
+    const mk = (): UsageDto => dto({ fiveHour: { pct: 95, resetsAt: T0 + 60_000 }, sevenDay: { pct: 40, resetsAt: T0 + 86400_000 } });
+    r.set(mk());
+    r.set(mk());
+    expect(got).toHaveLength(1); // a plain duplicate emits nothing
+    vi.setSystemTime(T0 + 60_001); // the wall clock passed the reset; the timer has not fired
+    r.set(mk());
+    expect(got).toHaveLength(2);
+    expect(got[1]).toMatchObject({ fiveHour: null, sevenDay: { pct: 40 } });
+    r.set(mk());
+    expect(got).toHaveLength(2);
+    vi.advanceTimersByTime(RELAY_WAKE_MS); // the late timer must not emit the same expiry again
+    expect(got).toHaveLength(2);
+    r.dispose();
+  });
+
   it('a new set() re-arms the timer (the old expiry no longer fires) and dispose() stops it', () => {
     const got: UsageDto[] = [];
     const r = createUsageRelay((u) => got.push(u));
