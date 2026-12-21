@@ -90,9 +90,11 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   menu is removed). The hang watch writes its first line about 4-6 s after the heartbeat stops (`hangStep`,
   `src/main/diag.ts:394`), not 8 s. Still not verified on a live app: the system menu (Alt+Space), right-click on the
   title bar, a held title-bar press.
-- **Quit overlap, app.log (later; 1.1.7 R3 review m5)**: the old and the new instance share app.log until the old
-  one exits; their independent size counters can rotate twice and overwrite app.1.log (diagnostic loss only), and
-  lines can interleave. Option: re-stat before rotating, or skip rotation while quitting (`src/main/logger.ts`).
+- **Quit overlap, app.log (done in 1.1.8; 1.1.7 R3 review m5)**: the old and the new instance share app.log until the
+  old one exits; their independent size counters could rotate twice and overwrite app.1.log (diagnostic loss only).
+  Now both rotation paths re-stat app.log first and rotate only if it is still over 5 MB (`writeBatch`,
+  `flushLogSync` in `src/main/logger.ts`). Known limit: lines of the two instances can still interleave, and the
+  narrow gap between the stat and the rename is not closed.
 - **Quit overlap, ui state (known limit; 1.1.7 R3 qa F2)**: a ui change made in the last 500 ms before close can be
   lost when the user relaunches during a quit stall (the new instance reads the older ui-state.json; the old one
   writes its pending save late and the new one's next save wins). The quit flush writes only a pending save.
@@ -100,12 +102,14 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   the same run clear the usage display and delete usage.json (`UsageTracker.reset`). A Claude session of the old
   account that keeps running still writes its values (last writer wins, as in 1.1.6). A switch made outside the app is
   seen only when the app next reads the account (menu, account refresh).
-- **logger-queue tests, later (1.1.7 R11 review)**: two more tests in `tests/unit/logger-queue.test.ts` can fail under
-  full-suite load the same way: the line-count tests (:54-76, :183-195) do not allow the logger's slow-write note
-  (option: pin Date.now in them), and single `flushLog()` calls at :158 and :190 do not check for its 3 s timeout
-  (option: loop until it returns true).
+- **logger-queue tests (done in 1.1.8; 1.1.7 R11 review)**: the two line-count tests in
+  `tests/unit/logger-queue.test.ts` now pin Date.now (no slow-write note can appear), and the single `flushLog()`
+  calls before a file read loop until it returns true (the 3 s timeout).
 - **Relaunch during a slow quit** (R3, done in 1.1.7): before-quit detaches, clears its own run marker and releases the
   single-instance lock before the sync file work, so a relaunch during a stalled quit gets the lock and a window
   (`src/main/index.ts` before-quit; atomic saves use `<file>.<pid>.tmp`, `tmpFor` in `src/main/appData.ts`).
 - **Usage for add-ons** (R9, done in 1.1.7): an expired window arrives as null and one onUsage comes when a window
   expires while the app is open (`src/renderer/usageRelay.ts`).
+- **Duplicate onUsage after a refresh** (done in 1.1.8): a manual refresh gave the renderer the same value twice (the
+  `usage:update` event and the `usage:refresh` reply, two objects), so add-ons got two onUsage. The relay now ignores
+  a value equal to the last one (`set` in `src/renderer/usageRelay.ts`).
