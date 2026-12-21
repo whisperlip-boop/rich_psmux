@@ -176,7 +176,7 @@ describe('app log queue', () => {
       const B = await import('../../src/main/logger');
       B.initLogger(A.dir); // A가 아직 교체하기 전: 둘 다 5 MB 넘는 크기를 안다
       A.L.log('info', 'from A');
-      await A.L.flushLog(); // A가 교체하고 새 app.log에 쓴다
+      while (!(await A.L.flushLog())); // A가 교체하고 새 app.log에 쓴다
       expect(lines(join(A.dir, 'app.1.log')).filter((l) => l === 'old')).toHaveLength(OLD);
       B.log('info', 'from B');
       if (syncSecond) B.flushLogSync();
