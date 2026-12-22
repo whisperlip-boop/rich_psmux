@@ -223,3 +223,278 @@ Test: `diagnosticsText` masks `\`, `/`, 8.3 and encoded profile forms and each s
 
 - The Electron/Chromium path is read from source, not run. The 20 s + 8 s split of the observed 28 s is inferred.
 - Whether Node timers fire before `ready` in the Electron main process.
+
+## 3. Lead context fill beside the Usage title (CTX; architect 2026-12-22; Rich 1.1.9)
+
+User request: show the context-window fill of the shown tab's lead session after the usage title:
+`Usage (ctx: 42%)` / `사용량 (ctx: 42%)`. No bar, tooltip or setting. No value → only `Usage`. Teammates are not shown.
+Status: built on `feat/1.1.9` (X1-X3 plus a review fix round), uncommitted (2026-12-22). Final code review: ctx title
+APPROVE WITH COMMENTS (0 blocker, 0 major; open minors m9, m10 accepted as known limits, 3.4). QA PASS WITH NOTES,
+design conformance checked, deviations accepted and written in below; the live checklist (3.10) is still pending. Last developer run: `tsc` exit 0, vitest 43 files, 1078 passed, 1 skipped. Line numbers in 3.1-3.8 refer to
+the tree before the build (HEAD `fbc2af6`); built locations are listed in 3.9. Decision record: `docs/adr/0001-lead-context-record.md`.
+
+### 3.1 Source field (Claude Code status line input)
+
+Source: Claude Code docs, "Customize your status line", https://code.claude.com/docs/en/statusline (read through a web
+search summary on 2026-12-22, not the full page).
+- `context_window.used_percentage`: percent of the context window in use, precomputed by Claude Code (input tokens
+  only). The docs say it **can be null early in a session** (before the first API answer).
+- `session_id` (top level): the conversation id. Rich already reads the same field from hook input
+  (`src/hook/hookRecorder.ts:23`).
+- Assumption (third-party package notes only): the field exists from Claude Code 2.1.6. Older versions send no
+  `context_window` → nothing is written → nothing shown.
+- Rule: `context_window` not an object → no write. `used_percentage` not a finite number (null, string, NaN) → record
+  with `pct: null` (hidden). Out of 0-100 → clamped with the existing `pctOf` (`src/shared/usage.ts:101`), same as
+  the 5-hour / 7-day values.
+
+### 3.2 Data path
+
+```
+lead claude ──stdin JSON──> statusLine.js <usage.json> "<ctx file>" <lead pane digits>
+                             ├─ rate_limits → usage.json (unchanged, src/hook/statusLine.ts:24-37)
+                             └─ TMUX_PANE == "%"+digits ? → hooks/<session>.ctx.json {v,at,sid,pct} (atomic)
+TabSession (main), existing 2 s POLL_MS tick → async readFile → ctxRec → state().leadCtx
+  → existing IPC 'tab:state' (index.ts:266) → App tabs[active].leadCtx → UsageArea title text
+```
+
+1. **Command** (`TabSession.writeLeadSettings`, `sessionManager.ts:534-541`): when `statusLine` is set and
+   `leadPaneId` matches `/^%\d+$/`, append ` "<ctx file with />" <digits>` to the command, e.g.
+   `... statusLine.js "C:/…/usage.json" "C:/…/hooks/<session>.ctx.json" 3`. Digits only: a bare `%3` on a
+   command line is open to `%` expansion by the shell Claude Code uses. The base command stays as built in
+   `index.ts:234-241`; `launchLead` (:426) and `restartLead` (:461, called from `index.ts:1873-1875`) both pass
+   through `leadLine` → `writeLeadSettings`, so both get the arguments. Lead pane id is known there (`launchLead` uses
+   `this.leadPaneId!`, `restartLead` checks `lead`).
+2. **Writer** (`src/hook/statusLine.ts`): argv `[usage.json, ctxFile?, paneDigits?]`. If `ctxFile` is present,
+   `paneDigits` matches `/^\d{1,6}$/`, `process.env.TMUX_PANE === '%' + paneDigits` and
+   `parseContextInput(raw)` returns a record → `writeTextAtomicSync(ctxFile, body)`. The argv / pane check is the pure
+   `ctxTarget(process.argv.slice(2), process.env)` in `src/shared/usage.ts` (as built: `statusLine.ts` runs on import,
+   so a helper there cannot be unit-tested). Independent of the rate-limit
+   branch (an API-key account has no `rate_limits` but still gets ctx). Always writes when the lead matches (no merge,
+   no read): the latest record wins, so `/clear` and compaction drops show at once. Exit 0 and empty stdout as today.
+3. **File**: `sessionFiles()` (`appData.ts:30-37`) gains `ctx: join(dataDir, 'hooks', '<session>.ctx.json')`.
+   Body: `{"v":1,"at":<epoch ms>,"sid":"<uuid>","pct":<0-100|null>}`. Single writer per file (the tab's lead), atomic
+   rename with the existing Windows retry (generalise `writeUsageAtomicSync`, `usageFile.ts:52-69`, into
+   `writeTextAtomicSync(file, text)`; the usage writer calls it with `bodyOf(rec)`). Its unique tmp name
+   (`usageFile.ts:14-16`) is kept; `tmpFor` (`appData.ts:132`) is not used: `appData.ts` imports the logger, and the
+   script must not (`usageFile.ts:1`).
+   Removed with the other session files by `removeSessionFiles` (`appData.ts:115-129`, iterates `sessionFiles`).
+4. **Main read**: `TabSession` keeps `ctxRec: CtxRecord | null`. The existing `POLL_MS` interval
+   (`sessionManager.ts:376`) also calls `void this.pollCtx()` (no new timer, no watcher: `UsageTracker`'s watcher
+   is on the data dir root, `usage.ts:187`, and does not see `hooks/`). `pollCtx`: single flight (flag like
+   `teamPolling`, :1159); `readFile(ctx, 'utf8')` async; ENOENT → `ctxRec = null`; other error → keep the last record,
+   log `[<session>] lead context read failed: <code>` once per new code (pattern of `leadMiss`, :516-518); slow
+   read → `slowIoNote('lead context', ms, bytes, 'async')` as in `readHooks` (:1264-1267); `parseCtxRecord(raw)`
+   null (format change) → `ctxRec = null`. Skip when `closing`. Emit state only if the shown value changed.
+   As built (fix round): the interval calls `pollTick()`, which calls `scheduleRefresh(0)` and `pollCtx()` (still one
+   timer, none added). `pollCtx` returns at once (no read) when `closing`, the tab's purpose is not `'conversation'`,
+   or `ctxWritable` is false. `ctxWritable` = the tab is attached to an existing session (an attached tab never gets
+   the status line command from `writeLeadSettings`, yet its 1.1.9 lead may be writing: this keeps "the value returns
+   after an app restart") OR this tab appended the ctx arguments in `writeLeadSettings`. Everything after the check
+   (read, slow-I/O note, `state()`, emit decision) is inside one outer `try / catch / finally`: the single-flight flag
+   always resets and `pollCtx` never rejects (catch logs `[<session>] lead context: <message>`). "Changed" = the
+   ROUNDED value (the text on screen) differs from `ctxEmitted`, the rounded value last emitted for the tab; `emitState`
+   records `ctxEmitted` on every emit, whatever its cause. No emit if `closing` was set during the read. The error code
+   memory resets on a successful read or ENOENT, so a code that returns later logs again.
+5. **State**: `TabState` (`sessionManager.ts:51-78`) and `TabStateDto` (`api.ts:35-61`) gain
+   `leadCtx: number | null`. `state()` (:282-303) computes it with the pure
+   `leadCtxOf(ctxRec, this.leadSessionId, leadRunning, this.ctxMinAt)` where `leadRunning = !leadExited && !leadGone &&
+   purpose === 'conversation'` and `ctxMinAt` is the restart floor (3.4). Because it is computed in `state()`, every existing `emitState` (lead id change :1183,
+   lead exit :504, …) re-evaluates it; no extra wiring.
+6. **Renderer**: `App.tsx:880` passes `ctx={account?.loggedIn === false ? null : cur?.leadCtx ?? null}` (`cur` =
+   `tabs[active]`, :840) to `UsageArea`. As built: the expression is the pure `shownCtx(account, tab)` in
+   `UsageArea.tsx` (logged out → null; account not yet known counts as logged in; no shown tab → null), called at
+   `App.tsx:880`. `UsageArea.tsx:144` renders `{usageTitle(ctx)}` instead of
+   `{t('usage.title')}`: pure `usageTitle(ctx)` = `t('usage.title')` when `ctx` is null, otherwise
+   `` `${t('usage.title')} (ctx: ${Math.round(ctx)}%)` `` (value already clamped to 0-100). Same text in every UI
+   language: integer, then `%`, no space, no Intl formatting (user's literal `(ctx: 00%)`; lead ruling 4).
+   Inside the existing `.usage__title` span, so it ellipsizes with the title (`styles.css:148`); the section
+   `aria-label` stays `t('usage.title')`. No CSS change. Tab switch = `cur` changes → re-render; the update tab and
+   a login tab have no value → plain title.
+7. **Add-on boundary**: `TabStateDto` reaches add-ons only through `update(tab, …)` (`addonApi.ts:40`, called at
+   `OfficeView.tsx:114`). Strip the field there (`const { leadCtx: _, ...addonTab } = tab`, memoised on `tab`).
+   As built: `useMemo(() => { const { leadCtx: _, ...rest } = tab; return rest as TabStateDto; }, [tab])`. The cast
+   is needed because `update` is typed with `TabStateDto` from `api.ts` (through `addonApi.ts`, which stays unchanged),
+   and that type now declares `leadCtx`. So the declared type says the field exists while the runtime object lacks
+   it: add-ons must not read `leadCtx`. A future add-on API version should type `update` with
+   `Omit<TabStateDto, 'leadCtx'>` and drop the cast.
+   `addonApi.ts`, `ADDON_API_VERSION` (:10), `usageRelay.ts` unchanged. Pixel's type copy (taken from Rich 1.1.3)
+   lacks the field, so the runtime object keeps matching it.
+
+### 3.3 Identity (record → lead of this tab only)
+
+- **Tab**: one file per tab (`<session>` = `tabId`, `sessionManager.ts:243-245`), named in that tab's own `--settings`
+  file (`hooks/<session>.settings.json`). Two tabs in the same folder have different session names → different
+  files; the folder (cwd) is not used.
+- **Lead vs teammate**: teammates that inherit the lead's `--settings` run the same command, but their `TMUX_PANE`
+  differs → the writer skips. This keeps one writer per file (no "last write wins" race as in usage.json,
+  docs/backlog.md).
+- **Conversation**: main shows a record only if `rec.sid === leadSessionId` (from `sessions/<pid>.json`,
+  `pollTeamOnce` :1175-1184, restored from meta at :259-263). A teammate record that slipped through, or a record of
+  a previous conversation, never matches.
+- `/clear`: new `session_id` → the old record no longer matches → hidden until the new lead id is known (a lead
+  `SessionStart` hook triggers `pollTeam` at once, :1304-1309) and a new record arrives.
+- Compaction: same id (assumption, unconfirmed); the next record carries the lower value and wins.
+- Resume (`-r`): whatever id the running Claude reports is both `rec.sid` and the id `findLeadSessionId` reads for the
+  lead pid → they match.
+- Detach / reattach: the session keeps writing the file while detached; the new `TabSession` reads it on its first
+  tick and shows it if the id matches.
+
+### 3.4 Lifetime and staleness rule
+
+`leadCtx = pct` iff a record exists, `pct !== null`, `sid === leadSessionId` (both known), the lead is running and
+`rec.at >= minAt`; otherwise null (hidden). `minAt` is `TabSession.ctxMinAt` (default 0), the time of the last
+restart-chip press that went through. Follows the **latest** record, never a maximum. Why: the record is per
+conversation and the writer overwrites it on every status line run, so the stale cases are "other conversation" (id
+check), "no Claude in the lead pane" (exit / gone flags), both already tracked by `TabSession`, and "the record of the
+process that just ended": right after the restart chip the new conversation id is not known yet, so the id check alone
+would show the previous conversation's value; the floor `minAt` hides it.
+
+| Case | Result |
+|---|---|
+| Session just started, no record / `pct: null` | hidden |
+| Lead program exits (`leadExited`) or pane gone (`leadGone`) | hidden; file stays until the next record |
+| Tab closed / session ended | file removed with the session files; `TabSession` gone |
+| App restart, lead still running same conversation | shown from the file on the first tick (≤ 2 s) |
+| App restart, lead conversation changed or exited | hidden (id mismatch / exit flag) |
+| User restart (restart chip, `restartLead`) | `ctxMinAt = Date.now()` is set before the first emit: the previous conversation's value is hidden at once and stays hidden until a record written after the press matches the new lead id |
+| Restart skipped (a program runs at press time, or Claude is found alive) | the previous floor is restored and state is emitted again: a surviving lead keeps its value |
+| Lead relaunched by hand in the pane (`claude` typed after exit) | `trackLeadExit` sees the flip to running and sets `lastTeamPoll = 0` + `pollTeam()` (same two lines as the lead `SessionStart` path): a new conversation id replaces the old one at once and the id mismatch hides the old record. No floor here: the exit detection can flip back for a lead that never exited, and then the same record must show again |
+| Logout / account switch (`UsageTracker.reset`, `usage.ts:158-168`) | not account data: file kept; the title hides it while logged out (App passes null) |
+| Lead started by Rich ≤ 1.1.8 (old command, attached after upgrade) | **known limit**: no file → hidden until the lead is restarted from 1.1.9 |
+| Hand relaunch, the new Claude has not written its `sessions/<pid>.json` yet when the flip is seen | **known limit** (m9): the immediate `pollTeam` finds no new id, so the old value can show until the next settled team poll (`TEAM_POLL_SETTLED_MS`, 10 s). When Claude writes `sessions/<pid>.json` after start is not known, so how often this case occurs is not known |
+| Lead exits, the user starts `claude` by hand and presses the restart chip before the 2 s poll has seen the program | **known limit** (m10): the skip path of `restartLead` restores the floor but does not re-check the lead id (`sessionManager.ts:503-508`), and `trackLeadExit` sees no flip because `restartLead` already cleared `leadExited` (:491), so the old value can show for up to 10 s (`TEAM_POLL_SETTLED_MS`) |
+| Hand-typed resume of the same conversation without `--settings` | **known limit**: same `sid`, no status line writer, so the last value stays |
+
+### 3.5 Failure paths
+
+- Missing `context_window` (older Claude Code) → no write → hidden. Malformed / null → `pct: null` → hidden.
+  Out of range → clamped.
+- `TMUX_PANE` missing in the status line process → no write → hidden (see 3.11). The user sees the title stay
+  `Usage` / `사용량` with no ctx part and no error or notice. No fallback by cwd or agent name: they cannot tell the
+  lead from a teammate in the same folder.
+- Half-written file: not possible (tmp + rename); a foreign or truncated file fails `parseCtxRecord` → hidden.
+- Rename blocked because main is reading: writer retries up to 4 times (about 200 ms, as `usageFile.ts:56-67`), then
+  gives up silently (no log in the script; the next run writes again).
+- Main read error other than ENOENT (lock, permission): keep the last value, one warn line per new error code.
+- Slow disk: async read only, never sync on a timer; single flight so ticks do not pile up; slow note as `readHooks`.
+
+### 3.6 Privacy
+
+The file holds `v`, `at` (epoch ms), `sid` (conversation UUID, validated by `SESSION_ID_RE`, `ids.ts:7`) and `pct`.
+No prompt or transcript text, no path, no account id. The same `sid` is already stored in `hooks/<session>.events.jsonl`
+and `sessions/<session>.json`. The command line adds the ctx file path (under the app data folder; already the case for
+`usage.json` and the events file) and a pane number. Nothing is logged from the record; the warn line has the error
+code only. Update the header comments of `statusLine.ts:1-4` and `usage.ts:1-2` (they say no session id is handled).
+
+### 3.7 Public surface
+
+- Changed: `TabStateDto.leadCtx: number | null` (`api.ts`), `TabState.leadCtx`, `sessionFiles().ctx`, status line
+  script argv (two optional trailing arguments; one-argument calls behave as today).
+- New pure functions in `src/shared/usage.ts`: `parseContextInput(raw): { sid: string; pct: number | null } | null`,
+  `parseCtxRecord(raw): CtxRecord | null` (a numeric `pct` out of 0-100 in the file is clamped, not rejected),
+  `leadCtxOf(rec, leadSid, leadRunning, minAt = 0): number | null`, `ctxTarget(args, env): string | null`; in
+  `UsageArea.tsx`: `usageTitle(ctx)`, `shownCtx(account, tab): number | null`. In `usageFile.ts`: `writeTextAtomicSync(file, text)`.
+- Unchanged: IPC channels (no new one; `tab:state` carries the field), preload, i18n keys and locale files (`ctx` is a
+  literal; `usage.title` reused), settings, `addonApi.ts`, `ADDON_API_VERSION`, `usageRelay.ts`, usage.json format.
+
+### 3.8 Out of scope
+
+Teammate or per-pane values, a bar, tooltip, colour levels, a setting, add-on exposure, values for sessions not started
+by Rich 1.1.9, the 1M / 200k window size, writing the value into the visible Claude status line.
+
+### 3.9 Work packages (one developer; X1 → X2 → X3; X3's `usageTitle` part may start in parallel)
+
+| WP | Content | Files | Est. lines src / tests | Tests | Depends |
+|---|---|---|---|---|---|
+| X1 writer | `parseContextInput`, `parseCtxRecord`, `leadCtxOf`, `writeTextAtomicSync`; argv + pane check in the script; header comments | `shared/usage.ts`, `main/usageFile.ts`, `hook/statusLine.ts` | 55 / 70 | `usage.test.ts`: field missing / not object → null; `used_percentage` null, string, NaN → pct null; 150 → 100, -3 → 0; bad or missing `session_id` → null; `parseCtxRecord` round trip, wrong `v`, bad sid, bad pct; `leadCtxOf` truth table (no rec, sid mismatch, lead unknown, not running, pct null, value). Script identity check as a pure helper `ctxTarget(argv, env)` (match, other pane, no env, `%3` arg rejected, missing args) | — |
+| X2 main | `sessionFiles.ctx`; command args in `writeLeadSettings`; `pollCtx` on the POLL_MS tick; `leadCtx` in `TabState` / `TabStateDto` | `main/appData.ts`, `main/psmux/sessionManager.ts`, `shared/api.ts` | 45 / 35 | `lead-restart.test.ts`: settings command ends with `"…/hooks/<s>.ctx.json" <digits>` for launch and restart, absent when no statusLine; `sessions-tabs.test.ts`: `removeSessionFiles` removes the ctx file; fixtures in `attach.test.ts` / `sessions-tabs.test.ts` get `leadCtx: null` | X1 |
+| X3 renderer | `usageTitle`, prop `ctx`, App wiring (null when logged out), strip at `OfficeView.tsx:114` | `renderer/components/UsageArea.tsx`, `renderer/App.tsx`, `renderer/components/OfficeView.tsx` | 15 / 25 | `usage.test.ts`: `usageTitle` for null → `Usage`, 41.6 → `Usage (ctx: 42%)`, 0 → `Usage (ctx: 0%)`, 100 → `Usage (ctx: 100%)` in en, and the same `(ctx: 42%)` suffix in de or tr (whose Intl percent differs: `42 %` / `%42`) to pin that the number text does not follow the locale; add-on receives no `leadCtx` (existing add-on host test file) | X2 (type) |
+
+Total about 115 source + 130 test lines. Typecheck + unit after each package.
+
+As built (2026-12-22, uncommitted): `shared/usage.ts:217-297` (`CtxRecord`, `parseContextInput`, `parseCtxRecord`,
+`leadCtxOf` (four arguments, :279-282), `ctxTarget`; now imports `SESSION_ID_RE` from `shared/ids.ts`, which has no
+imports); `main/usageFile.ts:51-53,66` (`writeUsageAtomicSync` calls `writeTextAtomicSync`); `hook/statusLine.ts:40-45`;
+`main/appData.ts:37`; `sessionManager.ts` (after the fix round): fields :228-242 (`ctxMinAt` :235, `ctxWritable` :240,
+`ctxEmitted` :242; set at :287 and :579), `state` :323, `emitState` :334-338, tick :400 -> `pollTick` :1287,
+`restartLead` floor :494-495 and skip-path restore :507, `trackLeadExit` hand-relaunch recheck :534-539, command
+:577-580 (`writeLeadSettings`), `pollCtx` :1296-1326; `api.ts:63`; `UsageArea.tsx:24-31` (`usageTitle`, `shownCtx`),
+:159; `App.tsx:880`; `OfficeView.tsx:113-123`.
+Tests: `usage.test.ts` (parsers, `ctxTarget`, `writeTextAtomicSync`, the bundled script run with fake stdin and
+`TMUX_PANE`, `leadCtxOf` rows with `minAt`, `shownCtx`, `usageTitle` in en / ko / de / tr); `lead-ctx.test.ts` (new:
+`pollCtx` -> `state().leadCtx`, ENOENT, warn once per code, single flight, closing, restart chip floor, skipped
+restart, hand relaunch recheck, flag reset and no rejection when `state()` / emit throws, emits only on a changed
+rounded value (incl. a lead id change during the read), `ctxWritable` skip (login tab, new tab before the ctx
+arguments, attached tab reads), `pollTick` wiring with no new timer, and the settings command with and without lead
+pane / statusLine);
+`lead-restart.test.ts` (exact launch and restart command now ends with `"<ctx file>" 0`; its `fake()` stubs `pollTeam`
+so no real `~/.claude` is read); `sessions-tabs.test.ts`
+(`removeSessionFiles` removes the ctx file); `attach.test.ts` / `sessions-tabs.test.ts` fixtures (`leadCtx: null`);
+`addons.test.ts` (source pin of the strip; no DOM env).
+
+### 3.10 Verification
+
+- Unit (no Claude): the X1-X3 tests above cover parsing, attribution (pane check, sid check), staleness
+  (`leadCtxOf`), title text for value / no value, and the add-on strip. Tab switch is `cur` → prop: one App-level
+  check if an App render test exists, otherwise manual.
+- Manual with a fake writer (no Claude): run `statusLine.js` with a JSON on stdin and `TMUX_PANE` set, check the file;
+  edit the file's `pct` / `sid` while the app runs and watch the title within 2 s.
+- Live checklist for the user on an installed 1.1.9 build (needs a real Claude session; data folder =
+  `%APPDATA%\rich-psmux`):
+  1. **`TMUX_PANE` reaches the status line process**: open a new tab, send one prompt; within a few seconds the title
+     reads `Usage (ctx: N%)` and `hooks\<session>.ctx.json` exists. If the file never appears, the title stays `Usage`
+     (no error): `TMUX_PANE` is missing and the feature cannot work as designed.
+  2. **First record after `/clear`**: run `/clear` in the lead; the ctx part disappears or drops, and after the next
+     prompt shows a low value (never the old higher one).
+  3. **Compaction keeps `session_id`**: run `/compact`; the ctx part stays visible (not hidden for longer than one
+     prompt) and shows a lower value. If it hides until the next prompt, compaction changed the id (harmless).
+  4. **A teammate pane does not change the lead value**: in a tab with teammates working, the value moves only with
+     the lead's own turns; the file's `sid` stays the lead's.
+  5. **Two tabs in one folder**: open two tabs on the same folder, prompt them differently; switching tabs shows two
+     different values.
+  6. Also: restart the app with a lead running → the value returns within 2 s; log out → the ctx part hides; a lead
+     started by 1.1.8 shows no ctx until restarted (known limit).
+  7. **Restart chip**: exit Claude in the lead, press the restart chip (new conversation): the ctx part stays hidden
+     until the new lead's first value.
+  8. **Hand relaunch**: exit Claude, type `claude` by hand in the lead pane: the old value disappears within about
+     10 s (known limit, 3.4).
+
+### 3.11 Risks
+
+- If psmux does not pass `TMUX_PANE` to the status line process, the feature shows nothing (safe failure). The hook
+  mapper already falls back when it is missing (`hookState.ts:59-61`), so it is not always present for hooks.
+- One more `tab:state` emit per changed value (at most one per 2 s per tab) and one more add-on `update` call with
+  unchanged data.
+- One small async read per tab every 2 s while connected.
+- Emit skip: resolved in the fix round. `pollCtx` now compares the rounded value with `ctxEmitted` (the last rounded
+  value emitted for the tab, recorded in `emitState`), so a lead id change during the read no longer hides a change.
+- Residual staleness after a hand relaunch: the known limits m9, m10 and the same-conversation resume in 3.4.
+
+### 3.12 Rulings (lead, Gate 1, 2026-12-22)
+
+1. Logged out: the ctx part is hidden (App passes null).
+2. Carrier: `TabStateDto.leadCtx`, stripped at the add-on boundary (ADR-0001).
+3. Leads started by 1.1.8 or older: no value until the lead is restarted (known limit, 3.4).
+4. Percent text: `Math.round` of the clamped value + `%`, identical in every UI language (3.2 step 6).
+5. `TMUX_PANE` missing: show nothing (3.5); first item of the live checklist (3.10).
+
+### 3.13 Unverified
+
+- Exact docs wording (read via search summary); the first Claude Code version with `context_window`.
+- That compaction keeps the `session_id`; that teammates inherit `--settings` (harmless either way).
+- That `TMUX_PANE` is set in the status line process.
+
+### 3.14 `/compact` button in the usage head — considered and not built (2026-12-22)
+
+- Request: a 24 px icon button between the title and the time (`[Usage (ctx: 42%)] [compact] [time] [refresh]`)
+  that types `/compact` + Enter in the shown tab's lead pane. User rule: if there is no room, no button.
+- Width (minimum sidebar 200 px): content width 175 px (200 − 1 border − 24 padding); title cap 139 → 109 px.
+  Title + ` (ctx: 100%)` at 11 px semibold clips in 8 of 31 locales: ru 137.8 (−28.8), uk 129.9 (−20.9),
+  ta 128.3 (−19.3), ml 126.0 (−17.0), vi 122.7 (−13.7), id 119.0 (−10.0), sv 117.0 (−8.0), te 113.6 (−4.6).
+  All fit from 229 px; the default 240 px fits all. Measured with WPF text layout, not Chromium.
+- Decision (user, final): not added. Rich 1.1.9 ships the ctx text only (3.1-3.13).
+- A future attempt would need:
+  1. Send path through the card input chain (`enqueue` + fresh hook read + `deliverNow`, `sessionManager.ts:1035`,
+     :1045-1058, :1061), lead pane only, one IPC.
+  2. A main-side enable rule: lead running and idle (no output, no approval wait, no open tool), hooks required.
+  3. Live checks of the unverified points: `SessionStart` after `/compact`, `/compact` mid-turn, autocomplete Enter.
