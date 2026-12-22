@@ -31,6 +31,8 @@ function fake(o: Partial<SessionOptions> = {}) {
   raw.cmd = async () => ({ ok: true, lines: [pane.now] });
   // 리드 칸 Claude Code 프로세스 생존(sessions/<pid>.json) 대신
   raw.leadClaudeAlive = async () => pane.claude;
+  // 리드가 다시 돌면 리드 ID를 바로 다시 확인한다(1.1.9). 실제 ~/.claude를 읽지 않게 막는다(lead-ctx.test.ts가 따로 확인)
+  raw.pollTeam = async () => undefined;
   const run = async (command: string): Promise<boolean> => {
     pane.now = command;
     raw.panes = new Map([['%0', { paneId: '%0', windowId: '@0', width: 80, height: 24, dead: false, windowPanes: 1, command }]]);
@@ -166,8 +168,21 @@ describe('다시 시작 칩(리드 프로그램 종료)', () => {
     const file = raw.hookSettingsFile as string;
     expect(sent).toEqual(expected(`claude --agent ceo --settings '${file}'`));
     const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-    expect(json.statusLine).toEqual({ type: 'command', command: '"node" "statusLine.js" "u.json"' });
+    // 1.1.9: 리드만 컨텍스트를 기록하게 ctx 파일과 리드 칸 번호(숫자만)를 붙인다
+    const ctx = (raw.ctxFile as string).replace(/\\/g, '/');
+    expect(ctx.endsWith('/hooks/ctd-x-000001.ctx.json')).toBe(true);
+    expect(json.statusLine).toEqual({ type: 'command', command: `"node" "statusLine.js" "u.json" "${ctx}" 0` });
     expect(json.hooks).toBeTruthy();
+  });
+
+  it('새 리드 실행(launchLead)도 statusLine 명령에 ctx 파일과 리드 칸 번호를 붙인다', async () => {
+    const { s, raw, sent } = fake({ statusLineCommand: '"node" "statusLine.js" "u.json"' });
+    await (raw.launchLead as () => Promise<void>).call(s);
+    const file = raw.hookSettingsFile as string;
+    expect(sent).toEqual(inputToCommands('%0', `claude --agent ceo --settings '${file}'`));
+    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const ctx = (raw.ctxFile as string).replace(/\\/g, '/');
+    expect(json.statusLine).toEqual({ type: 'command', command: `"node" "statusLine.js" "u.json" "${ctx}" 0` });
   });
 
   it('기존 세션에 붙은 탭도 설정한 셸(pwsh 외 이름)을 셸로 본다', async () => {

@@ -13,6 +13,21 @@ interface UsageAreaProps {
   loggedIn: boolean;
   /** ↻: main에 조회를 요청하고 끝날 때까지 기다린다(그동안 버튼 비활성). */
   onRefresh: () => Promise<void>;
+  /** 보이는 탭 리드 대화의 컨텍스트 창 사용률(0~100). 없거나 로그아웃이면 null(제목만). */
+  ctx: number | null;
+}
+
+/**
+ * 영역 제목: 리드 컨텍스트 사용률이 있으면 뒤에 ` (ctx: N%)`.
+ * 숫자는 모든 언어에서 같은 글자(정수 반올림 + %, Intl 퍼센트 형식 아님): 사용자가 정한 고정 표기라 언어별 `42 %`·`%42`로 바꾸지 않는다.
+ */
+export function usageTitle(ctx: number | null): string {
+  return ctx === null ? t('usage.title') : `${t('usage.title')} (ctx: ${Math.round(ctx)}%)`;
+}
+
+/** 제목에 붙일 값: 로그아웃이면 숨기고(계정 정보 전이면 로그인으로 봄), 아니면 보이는 탭의 리드 컨텍스트(없으면 null). */
+export function shownCtx(account: { loggedIn: boolean } | null, tab: { leadCtx: number | null } | undefined): number | null {
+  return account?.loggedIn === false ? null : tab?.leadCtx ?? null;
 }
 
 /** 로그아웃 상태 안내(현재 언어). */
@@ -115,7 +130,7 @@ function UsageRow({ label, w, reset }: { label: string; w: UsageWindow | null; r
 }
 
 /** 사용량 영역. */
-export function UsageArea({ usage, loggedIn, onRefresh }: UsageAreaProps) {
+export function UsageArea({ usage, loggedIn, onRefresh, ctx }: UsageAreaProps) {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -141,7 +156,7 @@ export function UsageArea({ usage, loggedIn, onRefresh }: UsageAreaProps) {
   return (
     <section class="usage" aria-label={t('usage.title')}>
       <div class="usage__head">
-        <span class="usage__title">{t('usage.title')}</span>
+        <span class="usage__title">{usageTitle(ctx)}</span>
         <span class="usage__time" title={v.updatedAt ? t('usage.lastUpdated', { at: stamp(v.updatedAt) }) : undefined}>{formatAgo(v.updatedAt, now)}</span>
         <button class={`icon-btn icon-btn--24 usage__refresh${busy ? ' is-busy' : ''}`} aria-label={t('usage.refresh')}
           title={v.refreshDisabled ? usageLoggedOutNote() : t('usage.refresh')}

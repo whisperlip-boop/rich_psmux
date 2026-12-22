@@ -1,5 +1,5 @@
 // usage.json 원자적 기록(임시 파일 → rename). statusline 스크립트와 main이 같이 쓰므로 electron·logger에 의존하지 않는다.
-// 스크립트는 동기 + 짧은 재시도(writeUsageAtomicSync), main은 비동기 1회 시도(writeUsageAtomic, main 스레드를 막지 않음).
+// 스크립트는 동기 + 짧은 재시도(writeUsageAtomicSync·writeTextAtomicSync), main은 비동기 1회 시도(writeUsageAtomic, main 스레드를 막지 않음).
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -39,8 +39,7 @@ export function readUsageForMerge(file: string): UsageRecord | null | undefined 
 }
 
 /**
- * statusline 스크립트 전용: 동기로 원자적 기록. Windows에서 다른 프로세스가 대상 파일을 열고 있으면 rename이
- * EPERM/EACCES/EBUSY로 실패할 수 있어 짧게(최대 4번, 합계 약 200ms) 다시 시도한다. 짧게 끝나는 별도 프로세스라 동기 대기를 써도 된다.
+ * statusline 스크립트 전용: usage.json을 동기로 원자적 기록(writeTextAtomicSync).
  *
  * Args:
  *   file: usage.json 절대 경로.
@@ -50,9 +49,24 @@ export function readUsageForMerge(file: string): UsageRecord | null | undefined 
  *   Error: 폴더 생성·쓰기·rename이 끝내 실패할 때(임시 파일은 지운다).
  */
 export function writeUsageAtomicSync(file: string, rec: UsageRecord): void {
+  writeTextAtomicSync(file, bodyOf(rec));
+}
+
+/**
+ * statusline 스크립트 전용: 동기로 원자적 기록. Windows에서 다른 프로세스가 대상 파일을 열고 있으면 rename이
+ * EPERM/EACCES/EBUSY로 실패할 수 있어 짧게(최대 4번, 합계 약 200ms) 다시 시도한다. 짧게 끝나는 별도 프로세스라 동기 대기를 써도 된다.
+ *
+ * Args:
+ *   file: 대상 절대 경로.
+ *   text: 파일 내용 전체.
+ *
+ * Raises:
+ *   Error: 폴더 생성·쓰기·rename이 끝내 실패할 때(임시 파일은 지운다).
+ */
+export function writeTextAtomicSync(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = tmpName(file);
-  writeFileSync(tmp, bodyOf(rec));
+  writeFileSync(tmp, text);
   for (let i = 0; ; i++) {
     try {
       renameSync(tmp, file);

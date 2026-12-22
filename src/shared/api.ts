@@ -59,6 +59,8 @@ export interface TabStateDto {
   purpose: 'conversation' | 'login';
   /** 로그인 탭: 프로세스가 끝났는데 로그인이 확인되지 않음(카드 배너). */
   loginFailed: boolean;
+  /** 리드 대화의 컨텍스트 창 사용률(0~100, 사용량 제목 옆 표시). 모르면 null. 추가 기능에는 넘기지 않는다(OfficeView에서 뺌). */
+  leadCtx: number | null;
 }
 
 /** 사이드바 대화 항목. */

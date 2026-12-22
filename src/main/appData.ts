@@ -1,5 +1,6 @@
 // 앱 데이터 폴더(%APPDATA%\rich-psmux)의 세션별 파일·화면 상태 저장. ~/.claude 와 무관.
-// 세션별 파일: sessions/<세션>.json(메타), cache/labels-<세션>.json(이름표 캐시), hooks/<세션>.settings.json·.events.jsonl(hook).
+// 세션별 파일: sessions/<세션>.json(메타), cache/labels-<세션>.json(이름표 캐시), hooks/<세션>.settings.json·.events.jsonl(hook),
+// hooks/<세션>.ctx.json(리드 컨텍스트 사용률, statusline이 씀).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,12 +28,13 @@ export interface SessionMeta {
 }
 
 /** 세션별 앱 파일 경로. */
-export function sessionFiles(dataDir: string, session: string): { meta: string; labels: string; hookSettings: string; hookEvents: string } {
+export function sessionFiles(dataDir: string, session: string): { meta: string; labels: string; hookSettings: string; hookEvents: string; ctx: string } {
   return {
     meta: join(dataDir, 'sessions', `${session}.json`),
     labels: join(dataDir, 'cache', `labels-${session}.json`),
     hookSettings: join(dataDir, 'hooks', `${session}.settings.json`),
     hookEvents: join(dataDir, 'hooks', `${session}.events.jsonl`),
+    ctx: join(dataDir, 'hooks', `${session}.ctx.json`),
   };
 }
 
@@ -111,7 +113,7 @@ export function listMetaSessions(dataDir: string): string[] {
   }
 }
 
-/** 종료된 세션의 앱 파일을 지운다(메타·이름표 캐시·hook 설정·hook 기록). */
+/** 종료된 세션의 앱 파일을 지운다(메타·이름표 캐시·hook 설정·hook 기록·리드 컨텍스트 기록). */
 export function removeSessionFiles(dataDir: string, session: string): void {
   if (!SAFE_NAME.test(session)) return;
   const removed: string[] = [];

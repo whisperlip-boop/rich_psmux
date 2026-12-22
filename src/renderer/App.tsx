@@ -23,7 +23,7 @@ import { Sidebar } from './components/Sidebar';
 import { SidebarHandle } from './components/SidebarHandle';
 import { TabBar } from './components/TabBar';
 import { UpdateCard } from './components/UpdateCard';
-import { UsageArea } from './components/UsageArea';
+import { shownCtx, UsageArea } from './components/UsageArea';
 import { useDialogKeys } from './dialog';
 import { DEFAULT_FILTER, displayTitle, isFreshTab, originalTitle, parseFilter, stopTarget, tabConversationId, type HistoryFilter, type StopTarget } from './history';
 import { applyLang, t, tx } from './i18n';
@@ -877,7 +877,7 @@ export function App() {
           filter={historyFilter} onFilter={(f) => { setHistoryFilter(f); window.ctd.saveHistoryFilter(f); }}
         leadLabel={leadCommand === null ? null : leadAgentName(leadCommand) ?? t('app.leadCustom', { cmd: leadCommand })}
           footer={<>
-            <UsageArea usage={usage} loggedIn={account?.loggedIn ?? true} onRefresh={refreshUsage} />
+            <UsageArea usage={usage} loggedIn={account?.loggedIn ?? true} onRefresh={refreshUsage} ctx={shownCtx(account, cur)} />
             <AccountArea account={account} onSettings={() => setDialog('settings')} onLanguage={() => setDialog('language')} onAgents={() => setDialog('agents')} onSessions={() => setDialog('sessions')} onAbout={() => setDialog('about')}
               onLogout={() => setLogoutOpen({ busy: false })} onLogin={() => void doLogin()} loginBusy={loginBusy || busy}
               onRefresh={() => void safeIpc(() => window.ctd.getAccount(), null).then((a) => { if (a) setAccount(a); })} />

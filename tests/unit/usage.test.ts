@@ -7,9 +7,10 @@ import { build } from 'esbuild';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { accountSwitched, autoRefreshUsage, fetchOauthUsage, UsageTracker, type FetchUsageResult } from '../../src/main/usage';
-import { readUsageForMerge, writeUsageAtomic, writeUsageAtomicSync } from '../../src/main/usageFile';
-import { formatAgo, pctText, usageLevel, usageView, usageWarn } from '../../src/renderer/components/UsageArea';
-import { liveWindow, mergeRecord, mergeWindow, parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type UsageRecord } from '../../src/shared/usage';
+import { readUsageForMerge, writeTextAtomicSync, writeUsageAtomic, writeUsageAtomicSync } from '../../src/main/usageFile';
+import { formatAgo, pctText, shownCtx, usageLevel, usageTitle, usageView, usageWarn } from '../../src/renderer/components/UsageArea';
+import { formatPercent, getLang, setLang } from '../../src/shared/i18n';
+import { ctxTarget, leadCtxOf, liveWindow, mergeRecord, mergeWindow, parseContextInput, parseCtxRecord, parseOauthUsage, parseStatusLineInput, parseUsageRecord, usageEmpty, type CtxRecord, type UsageRecord } from '../../src/shared/usage';
 
 const logs = vi.hoisted(() => [] as string[]);
 vi.mock('../../src/main/logger', () => ({ log: (_l: string, m: string) => { logs.push(m); }, errMsg: (e: unknown) => String(e) }));
@@ -273,6 +274,166 @@ describe('statusline 스크립트(번들 실행, 가짜 stdin)', () => {
     const r = spawnSync(process.execPath, [script], { input: statusInput({ five_hour: { used_percentage: 1 } }), encoding: 'utf8', timeout: 15000 });
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
+  });
+});
+
+const SID = '11111111-2222-3333-4444-555555555555';
+const SID2 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+/** statusline 입력에 context_window를 붙인다(cw가 undefined면 필드 없음). */
+function ctxInput(cw?: unknown, extra: Record<string, unknown> = {}): string {
+  const j = JSON.parse(statusInput()) as Record<string, unknown>;
+  return JSON.stringify({ ...j, ...(cw === undefined ? {} : { context_window: cw }), ...extra });
+}
+
+describe('리드 컨텍스트 입력·기록 파싱', () => {
+  it('context_window.used_percentage와 session_id만 꺼낸다', () => {
+    expect(parseContextInput(ctxInput({ used_percentage: 41.6, context_window_size: 200000 }))).toEqual({ sid: SID, pct: 41.6 });
+  });
+
+  it('context_window가 없거나 객체가 아니거나 입력이 깨지면 null(기록하지 않음)', () => {
+    expect(parseContextInput(ctxInput())).toBeNull();
+    for (const cw of [null, 42, 'x', [1]]) expect(parseContextInput(ctxInput(cw))).toBeNull();
+    expect(parseContextInput('{broken')).toBeNull();
+    expect(parseContextInput('')).toBeNull();
+    expect(parseContextInput('[]')).toBeNull();
+  });
+
+  it('사용률이 숫자가 아니면 pct null, 범위 밖은 0~100으로 자른다', () => {
+    // JSON에는 NaN을 쓸 수 없어 문자열 'NaN'으로 대신한다
+    for (const v of [null, '42', 'NaN', undefined, {}]) expect(parseContextInput(ctxInput({ used_percentage: v }))).toEqual({ sid: SID, pct: null });
+    expect(parseContextInput(ctxInput({ used_percentage: 150 }))?.pct).toBe(100);
+    expect(parseContextInput(ctxInput({ used_percentage: -3 }))?.pct).toBe(0);
+  });
+
+  it('session_id가 없거나 형식이 다르면 null', () => {
+    expect(parseContextInput(ctxInput({ used_percentage: 5 }, { session_id: undefined }))).toBeNull();
+    for (const sid of ['', 'abc', 42, null, `${SID}x`]) expect(parseContextInput(ctxInput({ used_percentage: 5 }, { session_id: sid }))).toBeNull();
+  });
+
+  it('ctx 기록 다시 읽기: 형식이 맞는 값만', () => {
+    const rec: CtxRecord = { v: 1, at: 10, sid: SID, pct: 42 };
+    expect(parseCtxRecord(JSON.stringify(rec))).toEqual(rec);
+    expect(parseCtxRecord(JSON.stringify({ ...rec, pct: null }))).toEqual({ ...rec, pct: null });
+    expect(parseCtxRecord(JSON.stringify({ ...rec, pct: 140 }))?.pct).toBe(100);
+    expect(parseCtxRecord(JSON.stringify({ ...rec, v: 2 }))).toBeNull();
+    expect(parseCtxRecord(JSON.stringify({ ...rec, sid: 'bad' }))).toBeNull();
+    expect(parseCtxRecord(JSON.stringify({ ...rec, pct: '42' }))).toBeNull();
+    expect(parseCtxRecord(JSON.stringify({ ...rec, pct: undefined }))).toBeNull();
+    expect(parseCtxRecord(JSON.stringify({ ...rec, at: 'x' }))).toBeNull();
+    expect(parseCtxRecord('{')).toBeNull();
+  });
+
+  it('leadCtxOf: 기록이 있고 값이 있고 같은 대화이고 리드가 돌 때만 값', () => {
+    const rec: CtxRecord = { v: 1, at: 1, sid: SID, pct: 42 };
+    expect(leadCtxOf(rec, SID, true)).toBe(42);
+    expect(leadCtxOf({ ...rec, pct: 0 }, SID, true)).toBe(0);
+    expect(leadCtxOf(null, SID, true)).toBeNull(); // 기록 없음
+    expect(leadCtxOf(rec, SID2, true)).toBeNull(); // 다른 대화(팀원·이전 대화)
+    expect(leadCtxOf(rec, null, true)).toBeNull(); // 리드 대화 모름
+    expect(leadCtxOf(rec, SID, false)).toBeNull(); // 리드 종료·칸 없음·로그인 탭
+    expect(leadCtxOf({ ...rec, pct: null }, SID, true)).toBeNull(); // 첫 응답 전
+    expect(leadCtxOf({ ...rec, at: 9 }, SID, true, 10)).toBeNull(); // 다시 시작 칩 전에 쓴 기록(끝난 프로세스)
+    expect(leadCtxOf({ ...rec, at: 10 }, SID, true, 10)).toBe(42); // 다시 시작 뒤 기록
+  });
+
+  it('ctxTarget: 리드 칸(TMUX_PANE == "%"+숫자)일 때만 ctx 파일', () => {
+    const args = ['u.json', 'c.json', '3'];
+    expect(ctxTarget(args, { TMUX_PANE: '%3' })).toBe('c.json');
+    expect(ctxTarget(args, { TMUX_PANE: '%4' })).toBeNull(); // 팀원 칸
+    expect(ctxTarget(args, { TMUX_PANE: '%33' })).toBeNull();
+    expect(ctxTarget(args, {})).toBeNull(); // TMUX_PANE 없음
+    expect(ctxTarget(['u.json', 'c.json', '%3'], { TMUX_PANE: '%3' })).toBeNull(); // % 붙은 인자는 받지 않음
+    expect(ctxTarget(['u.json', 'c.json', '1234567'], { TMUX_PANE: '%1234567' })).toBeNull();
+    expect(ctxTarget(['u.json', 'c.json'], { TMUX_PANE: '%3' })).toBeNull(); // 칸 번호 없음
+    expect(ctxTarget(['u.json'], { TMUX_PANE: '%3' })).toBeNull(); // 옛 명령(인자 하나)
+    expect(ctxTarget([], { TMUX_PANE: '%3' })).toBeNull();
+    expect(ctxTarget(['u.json', '', '3'], { TMUX_PANE: '%3' })).toBeNull();
+  });
+
+  it('writeTextAtomicSync: 임시 파일 없이 내용 그대로 교체, usage.json 본문은 허용 필드만 같은 바이트', () => {
+    const d = dir();
+    const f = join(d, 'x.ctx.json');
+    writeTextAtomicSync(f, 'a');
+    writeTextAtomicSync(f, '{"v":1}');
+    expect(readdirSync(d)).toEqual(['x.ctx.json']);
+    expect(readFileSync(f, 'utf8')).toBe('{"v":1}');
+    const u = join(d, 'usage.json');
+    writeUsageAtomicSync(u, { v: 1, at: 5, fiveHour: { pct: 1, resetsAt: 2 }, sevenDay: null, token: TOKEN } as UsageRecord);
+    expect(readFileSync(u, 'utf8')).toBe('{"v":1,"at":5,"fiveHour":{"pct":1,"resetsAt":2},"sevenDay":null}');
+  });
+});
+
+describe('statusline 스크립트: 리드 컨텍스트 기록(번들 실행, 가짜 stdin·TMUX_PANE)', () => {
+  let script = '';
+  beforeAll(async () => {
+    script = join(tmp, 'statusLine-ctx.js');
+    await build({ entryPoints: [join(process.cwd(), 'src', 'hook', 'statusLine.ts')], outfile: script, bundle: true, platform: 'node', format: 'cjs', target: 'node22', logLevel: 'silent' });
+  });
+  /** 테스트 러너가 psmux 안에서 돌아도 TMUX_PANE을 물려받지 않게 지정한 값만 쓴다. */
+  const run = (args: string[], input: string, pane?: string) => {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.TMUX_PANE;
+    if (pane !== undefined) env.TMUX_PANE = pane;
+    return spawnSync(process.execPath, [script, ...args], { input, encoding: 'utf8', timeout: 15000, env });
+  };
+
+  it('리드 칸이면 {v,at,sid,pct}만 기록하고 stdout은 비운다(rate_limits 없는 API 키 계정도)', () => {
+    const d = dir();
+    const c = join(d, 'hooks', 's1.ctx.json');
+    const r = run([join(d, 'usage.json'), c, '3'], ctxInput({ used_percentage: 41.6 }), '%3');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe('');
+    expect(readdirSync(join(d, 'hooks'))).toEqual(['s1.ctx.json']);
+    const j = JSON.parse(readFileSync(c, 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(j)).toEqual(['v', 'at', 'sid', 'pct']);
+    expect(j).toMatchObject({ v: 1, sid: SID, pct: 41.6 });
+    expect(typeof j.at).toBe('number');
+    for (const leak of ['secret', 'cost', 'claude-x', 'transcript']) expect(JSON.stringify(j)).not.toContain(leak);
+    expect(existsSync(join(d, 'usage.json'))).toBe(false);
+  });
+
+  it('최신 기록이 이긴다(더 낮은 값·null도 덮어씀)', () => {
+    const d = dir();
+    const c = join(d, 's.ctx.json');
+    const u = join(d, 'usage.json');
+    run([u, c, '7'], ctxInput({ used_percentage: 80 }), '%7');
+    run([u, c, '7'], ctxInput({ used_percentage: 12 }), '%7');
+    expect(parseCtxRecord(readFileSync(c, 'utf8'))?.pct).toBe(12);
+    run([u, c, '7'], ctxInput({ used_percentage: null }, { session_id: SID2 }), '%7');
+    expect(parseCtxRecord(readFileSync(c, 'utf8'))).toMatchObject({ sid: SID2, pct: null });
+  });
+
+  it('팀원 칸·TMUX_PANE 없음·context_window 없음·% 붙은 인자·옛 명령(인자 하나)이면 ctx 파일을 만들지 않는다', () => {
+    const d = dir();
+    const c = join(d, 's.ctx.json');
+    const u = join(d, 'usage.json');
+    const cases: [string[], string, string | undefined][] = [
+      [[u, c, '3'], ctxInput({ used_percentage: 5 }), '%4'],
+      [[u, c, '3'], ctxInput({ used_percentage: 5 }), undefined],
+      [[u, c, '3'], ctxInput(), '%3'],
+      [[u, c, '%3'], ctxInput({ used_percentage: 5 }), '%3'],
+      [[u], ctxInput({ used_percentage: 5 }), '%3'],
+    ];
+    for (const [args, input, pane] of cases) {
+      const r = run(args, input, pane);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe('');
+    }
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  it('ctx 인자가 붙어도 usage.json 기록은 인자 하나일 때와 같은 바이트(at 제외)', () => {
+    const R = 4102444800;
+    const input = ctxInput({ used_percentage: 30 }, { rate_limits: { five_hour: { used_percentage: 12, resets_at: R }, seven_day: { used_percentage: 34, resets_at: R + 86400 } } });
+    const d1 = dir();
+    const d2 = dir();
+    run([join(d1, 'usage.json')], input, '%3');
+    run([join(d2, 'usage.json'), join(d2, 's.ctx.json'), '3'], input, '%3');
+    const norm = (f: string): string => readFileSync(f, 'utf8').replace(/"at":\d+/, '"at":0');
+    expect(norm(join(d2, 'usage.json'))).toBe(norm(join(d1, 'usage.json')));
+    expect(norm(join(d1, 'usage.json'))).toBe('{"v":1,"at":0,"fiveHour":{"pct":12,"resetsAt":4102444800000},"sevenDay":{"pct":34,"resetsAt":4102531200000}}');
+    expect(parseCtxRecord(readFileSync(join(d2, 's.ctx.json'), 'utf8'))?.pct).toBe(30);
   });
 });
 
@@ -837,5 +998,37 @@ describe('표시 형식', () => {
     expect(pctText(null)).toBe('—');
     expect(pctText({ pct: 3.4, resetsAt: null })).toBe('3%');
     expect(pctText({ pct: 99.6, resetsAt: null })).toBe('100%');
+  });
+
+  it('제목에 붙일 값(App): 로그아웃이면 null, 계정 정보 전이면 로그인으로 보고 탭 값, 0은 그대로', () => {
+    expect(shownCtx({ loggedIn: false }, { leadCtx: 42 })).toBeNull();
+    expect(shownCtx({ loggedIn: true }, { leadCtx: 42 })).toBe(42);
+    expect(shownCtx(null, { leadCtx: 42 })).toBe(42);
+    expect(shownCtx({ loggedIn: true }, { leadCtx: 0 })).toBe(0);
+    expect(shownCtx({ loggedIn: true }, { leadCtx: null })).toBeNull();
+    expect(shownCtx({ loggedIn: true }, undefined)).toBeNull(); // 보이는 탭 없음(업데이트 탭 등)
+  });
+
+  it('제목: 리드 컨텍스트가 있으면 " (ctx: N%)"(정수 반올림), 없으면 제목만. 숫자는 언어와 무관하게 같은 글자', () => {
+    const before = getLang();
+    try {
+      setLang('en');
+      expect(usageTitle(null)).toBe('Usage');
+      expect(usageTitle(41.6)).toBe('Usage (ctx: 42%)');
+      expect(usageTitle(0)).toBe('Usage (ctx: 0%)');
+      expect(usageTitle(100)).toBe('Usage (ctx: 100%)');
+      setLang('ko');
+      expect(usageTitle(null)).toBe('사용량');
+      expect(usageTitle(41.6)).toBe('사용량 (ctx: 42%)');
+      // de·tr은 Intl 퍼센트 표기가 다르다(42 %·%42): 제목 숫자는 그것을 따르지 않는다
+      for (const [lang, title] of [['de', 'Nutzung'], ['tr', 'Kullanım']] as const) {
+        setLang(lang);
+        expect(formatPercent(42)).not.toBe('42%');
+        expect(usageTitle(41.6)).toBe(`${title} (ctx: 42%)`);
+        expect(usageTitle(null)).toBe(title);
+      }
+    } finally {
+      setLang(before);
+    }
   });
 });

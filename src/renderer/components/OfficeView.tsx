@@ -2,7 +2,7 @@
 // App이 카드 그리드 대신 그린다(숨김이 아니라 교체: 카드가 다시 붙어야 터미널이 돌아감). 대상 = TabUi.activePane(카드 보기와 공유).
 // 터미널은 terminals.ts가 가지고 있어 Card가 그 칸의 xterm을 하단으로 옮겨 붙이고 칸 크기를 맞춘다.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { AddonDef, AddonHost, AddonLabels, OfficeInstance } from '../../shared/addonApi';
 import type { TabStateDto } from '../../shared/api';
@@ -109,13 +109,18 @@ export function OfficeView({ tab, def, host, labels, ui, onUi, visible, onFail, 
       if (!collapsedRef.current) setActivityTick((n) => n + 1);
     });
   }, [host, tab.tabId]);
+  // 리드 컨텍스트 사용률은 추가 기능 계약 밖이라 빼고 넘긴다(addonApi 그대로: 추가 기능의 TabStateDto 사본에는 이 필드가 없어 실제 값도 그 모양에 맞춘다)
+  const addonTab = useMemo(() => {
+    const { leadCtx: _, ...rest } = tab;
+    return rest as TabStateDto;
+  }, [tab]);
   useEffect(() => {
     try {
-      inst.current?.update(tab, { target, visible });
+      inst.current?.update(addonTab, { target, visible });
     } catch (e) {
       failRef.current(e);
     }
-  }, [tab, target, visible]);
+  }, [addonTab, target, visible]);
   // 잰 뒤에만 초상화 자리를 준다(재기 전 임시 높이 DOCK_FIRST_H로 한 번 그렸다가 줄어드는 것 방지). 잰 뒤에는 최소가 바뀌어도 다시 주지 않는다.
   // 그리기 전(layout effect)에 준다: 추가 기능이 동기로 그리므로 카드가 빈 자리 위에 한 프레임 그려지지 않는다
   useLayoutEffect(() => {

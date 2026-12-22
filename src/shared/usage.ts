@@ -1,5 +1,8 @@
 // 사용량 표시 공용 형식과 순수 파서. statusline 스크립트·main·테스트가 같이 쓴다(node·electron 의존 없음).
-// 기록·전달하는 값은 퍼센트·재설정 시각·수신 시각·모델 표시 이름뿐이다(토큰·세션 ID·cwd·비용은 다루지 않음).
+// 기록·전달하는 값은 퍼센트·재설정 시각·수신 시각·모델 표시 이름뿐이다(토큰·cwd·비용은 다루지 않음).
+// 예외: 리드 컨텍스트 기록(CtxRecord)은 대화 ID(session_id)를 담는다. 이 탭 리드의 대화인지 main이 확인하는 데만 쓴다.
+
+import { SESSION_ID_RE } from './ids';
 
 /** 한도 하나: 사용률(0~100)과 재설정 시각(epoch ms, 모르면 null). */
 export interface UsageWindow {
@@ -208,4 +211,90 @@ export function parseOauthUsage(body: unknown): OauthUsage | null {
     }
   }
   return { fiveHour, sevenDay, model };
+}
+
+/** 리드 컨텍스트 기록(hooks/<세션>.ctx.json). 탭마다 파일 하나, 쓰는 쪽은 그 탭의 리드 하나뿐. */
+export interface CtxRecord {
+  v: 1;
+  /** 받은 시각(epoch ms). */
+  at: number;
+  /** 이 값을 보낸 대화 ID. */
+  sid: string;
+  /** 컨텍스트 창 사용률(0~100). 세션 초반(첫 응답 전)에는 null. */
+  pct: number | null;
+}
+
+/**
+ * Claude Code statusline stdin JSON에서 대화 ID와 context_window.used_percentage만 꺼낸다.
+ *
+ * Args:
+ *   raw: stdin 전체 문자열.
+ *
+ * Returns:
+ *   { sid, pct }. context_window가 없거나(구버전 Claude Code) session_id 형식이 다르면 null(기록하지 않음).
+ *   사용률이 숫자가 아니면 pct null(기록은 하되 표시하지 않음), 범위 밖은 0~100으로 자른다.
+ */
+export function parseContextInput(raw: string): { sid: string; pct: number | null } | null {
+  let j: unknown;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObj(j) || !isObj(j.context_window)) return null;
+  const sid = j.session_id;
+  if (typeof sid !== 'string' || !SESSION_ID_RE.test(sid)) return null;
+  return { sid, pct: pctOf(j.context_window.used_percentage) };
+}
+
+/** ctx.json 문자열 → 기록(형식이 다르면 null). 저장된 값도 다시 검증한다. */
+export function parseCtxRecord(raw: string): CtxRecord | null {
+  let j: unknown;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObj(j) || j.v !== 1 || typeof j.at !== 'number' || !Number.isFinite(j.at)) return null;
+  if (typeof j.sid !== 'string' || !SESSION_ID_RE.test(j.sid)) return null;
+  const pct = j.pct === null ? null : pctOf(j.pct);
+  if (pct === null && j.pct !== null) return null;
+  return { v: 1, at: j.at, sid: j.sid, pct };
+}
+
+/**
+ * 표시할 리드 컨텍스트 사용률. 최신 기록을 그대로 따른다(최댓값을 지키지 않음: /clear·압축으로 내려간 값을 바로 보이게).
+ *
+ * Args:
+ *   rec: 파일에서 읽은 최신 기록(없으면 null).
+ *   leadSid: 이 탭 리드의 지금 대화 ID(모르면 null).
+ *   leadRunning: 리드 칸에서 Claude가 돌고 있는지(종료·칸 없음·로그인 탭이면 false).
+ *   minAt: 이 시각(epoch ms)보다 먼저 쓴 기록은 끝난 프로세스의 값으로 본다(다시 시작 칩을 누른 시각, 없으면 0).
+ *     다시 시작 직후에는 새 대화 ID를 아직 몰라 ID 확인만으로는 지난 대화의 값이 보인다.
+ *
+ * Returns:
+ *   사용률. 기록이 없거나, 값이 null이거나, 다른 대화의 기록이거나(팀원·이전 대화), 리드가 돌고 있지 않거나,
+ *   minAt보다 먼저 쓴 기록이면 null.
+ */
+export function leadCtxOf(rec: CtxRecord | null, leadSid: string | null, leadRunning: boolean, minAt = 0): number | null {
+  if (!rec || !leadRunning || !leadSid || rec.sid !== leadSid || rec.at < minAt) return null;
+  return rec.pct;
+}
+
+/**
+ * statusline 스크립트가 리드 컨텍스트를 쓸 파일. 인자로 받은 리드 칸 번호가 이 프로세스의 TMUX_PANE과 같을 때만:
+ * 같은 --settings를 물려받은 팀원도 같은 명령을 실행하므로, 칸이 다르면 쓰지 않아 파일마다 쓰는 쪽이 리드 하나로 남는다.
+ * 칸 번호는 숫자만 받는다(명령줄의 %는 셸 확장 대상이라 Rich가 숫자만 넘긴다).
+ *
+ * Args:
+ *   args: 스크립트 인자(process.argv.slice(2)): [usage.json, ctx 파일, 리드 칸 번호].
+ *   env: 환경 변수(TMUX_PANE).
+ *
+ * Returns:
+ *   ctx 파일 경로. 인자가 없거나 형식이 다르거나 리드 칸이 아니면 null.
+ */
+export function ctxTarget(args: readonly string[], env: Readonly<Record<string, string | undefined>>): string | null {
+  const [, file, digits] = args;
+  if (!file || !digits || !/^\d{1,6}$/.test(digits)) return null;
+  return env.TMUX_PANE === `%${digits}` ? file : null;
 }

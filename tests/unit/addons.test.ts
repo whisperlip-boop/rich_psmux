@@ -435,6 +435,14 @@ describe('office view state (per tab)', () => {
     expect(src).toMatch(/useLayoutEffect\(\(\) => \{\s*try \{\s*inst\.current\?\.setPortraitHost\(collapsed \|\| !measured/);
     expect(src).toMatch(/<div class="office__side">\s*<div class="office__portrait" ref=\{portraitRef\} \/>/);
   });
+  it('OfficeView hands add-ons the tab without leadCtx, memoised on the tab (no DOM env: source pin)', () => {
+    const src = readFileSync(join(__dirname, '../../src/renderer/components/OfficeView.tsx'), 'utf8');
+    expect(src).toMatch(/const addonTab = useMemo\(\(\) => \{\s*const \{ leadCtx: _, \.\.\.rest \} = tab;\s*return rest as TabStateDto;\s*\}, \[tab\]\);/);
+    expect(src).toMatch(/inst\.current\?\.update\(addonTab, \{ target, visible \}\);[\s\S]{0,80}\}, \[addonTab, target, visible\]\);/);
+    // the only add-on call that receives the tab object
+    expect(src.match(/\.update\(/g)).toHaveLength(1);
+    expect(src).not.toMatch(/mountOffice\([^)]*tab[,)]/);
+  });
   it('shows the office only with a ready add-on, office view and a non-login tab', () => {
     const office = { ...DEFAULT_TAB_UI, view: 'office' as const };
     expect(officeShown(true, office, {})).toBe(true);

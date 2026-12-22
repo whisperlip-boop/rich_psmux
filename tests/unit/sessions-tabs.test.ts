@@ -69,7 +69,8 @@ describe('app data per session', () => {
       writeFileSync(p, '{}');
     }
     removeSessionFiles(tmp, 'ctd-b-000002');
-    expect(Object.values(f).map((p) => existsSync(p))).toEqual([false, false, false, false]);
+    expect(Object.values(f).map((p) => existsSync(p))).toEqual([false, false, false, false, false]);
+    expect(f.ctx).toBe(join(tmp, 'hooks', 'ctd-b-000002.ctx.json'));
     expect(existsSync(keep.meta)).toBe(true);
   });
   it('ui state store validates names and sizes', () => {
@@ -96,7 +97,7 @@ const pane = (id: string, o: Partial<{ working: boolean; waiting: boolean; waiti
 });
 const tab = (o: Partial<TabStateDto>): TabStateDto => ({
   tabId: 't', session: 'ctd-t-000001', folder: 'D:\\x', status: 'connected', leadPaneId: '%0', teamName: null, panes: [pane('%0')],
-  plain: false, hooksEnabled: true, leadSessionId: null, resumeSessionId: null, leadGone: false, leadExited: false, terminating: false, createdAt: 0, purpose: 'conversation', loginFailed: false, ...o,
+  plain: false, hooksEnabled: true, leadSessionId: null, resumeSessionId: null, leadGone: false, leadExited: false, terminating: false, createdAt: 0, purpose: 'conversation', loginFailed: false, leadCtx: null, ...o,
 });
 
 describe('tab status aggregation', () => {

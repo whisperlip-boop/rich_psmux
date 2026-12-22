@@ -4,12 +4,13 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { open, stat, type FileHandle } from 'node:fs/promises';
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { isPlainLeadCommand, pwshQuote } from '../../shared/agents';
 import { msg, resolveMsg, tr, type Msg } from '../../shared/i18n';
 import { SESSION_ID_RE } from '../../shared/ids';
+import { leadCtxOf, parseCtxRecord, type CtxRecord } from '../../shared/usage';
 import { appendLeadId, readSessionMeta, removeSessionFiles, sessionFiles, writeSessionMeta } from '../appData';
 import { isShellCommand } from '../auth';
 import { findLeadSessionId, findTeamConfig, leadSessionPids, readTeamConfig, scanTranscriptTeam, type TranscriptTeam } from '../claudeHome';
@@ -75,6 +76,8 @@ export interface TabState {
   purpose: SessionPurpose;
   /** 로그인 탭: 로그인 프로세스가 끝났는데 로그인이 확인되지 않음. */
   loginFailed: boolean;
+  /** 리드 대화의 컨텍스트 창 사용률(0~100). 기록이 없거나 다른 대화의 기록이거나 리드가 돌고 있지 않으면 null. */
+  leadCtx: number | null;
 }
 
 /** 세션 생성 옵션. */
@@ -221,6 +224,22 @@ export class TabSession extends EventEmitter {
   private readonly cacheFile: string;
   private readonly hookSettingsFile: string;
   private readonly hookEventsFile: string;
+  private readonly ctxFile: string;
+  /** 리드가 statusline으로 남긴 최신 컨텍스트 기록(없거나 형식이 다르면 null). */
+  private ctxRec: CtxRecord | null = null;
+  /** pollCtx 실행 중(겹침 방지). */
+  private ctxPolling = false;
+  /** 마지막으로 로그에 남긴 ctx 파일 읽기 오류 코드(바뀔 때만 로그). */
+  private ctxReadError: string | null = null;
+  /** 마지막으로 다시 시작 칩을 누른 시각(epoch ms). 이보다 먼저 쓴 ctx 기록은 끝난 리드 프로세스의 값이라 보이지 않는다. */
+  private ctxMinAt = 0;
+  /**
+   * ctx 파일을 쓰는 리드가 있을 수 있는지: 이 탭이 ctx 인자를 넣어 리드를 실행했거나(writeLeadSettings), 기존 세션에 붙었을 때
+   * (앞 실행·분리 전의 1.1.9 리드가 쓰고 있을 수 있음). 아니면 아무도 쓰지 않으니 읽지 않는다.
+   */
+  private ctxWritable: boolean;
+  /** 마지막으로 낸 상태의 리드 컨텍스트(화면 글자와 같은 정수). 이것이 바뀔 때만 pollCtx가 상태를 낸다. */
+  private ctxEmitted: number | null = null;
   private readonly resumeSessionId: string | null;
   private createdAt = Date.now();
   private leadGone = false;
@@ -265,11 +284,13 @@ export class TabSession extends EventEmitter {
     }
     this.resumeSessionId = resume;
     this.leadSawProgram = !!opts.attachName;
+    this.ctxWritable = !!opts.attachName;
     this.purpose = opts.purpose ?? 'conversation';
     const files = sessionFiles(opts.dataDir, this.session);
     this.cacheFile = files.labels;
     this.hookSettingsFile = files.hookSettings;
     this.hookEventsFile = files.hookEvents;
+    this.ctxFile = files.ctx;
     this.loadCache();
   }
 
@@ -299,6 +320,7 @@ export class TabSession extends EventEmitter {
       hooksEnabled: this.opts.hookCommand !== null,
       leadSessionId: this.leadSessionId, resumeSessionId: this.resumeSessionId, leadGone: this.leadGone, leadExited: this.leadExited,
       terminating: this.terminating, createdAt: this.createdAt, purpose: this.purpose, loginFailed: this.loginFailed,
+      leadCtx: leadCtxOf(this.ctxRec, this.leadSessionId, !this.leadExited && !this.leadGone && this.purpose === 'conversation', this.ctxMinAt),
     };
   }
 
@@ -310,7 +332,9 @@ export class TabSession extends EventEmitter {
   }
 
   private emitState(): void {
-    this.emit('state', this.state());
+    const s = this.state();
+    this.ctxEmitted = s.leadCtx === null ? null : Math.round(s.leadCtx);
+    this.emit('state', s);
   }
 
   private setStatus(s: TabStatus, error?: Msg): void {
@@ -373,7 +397,7 @@ export class TabSession extends EventEmitter {
     }
     // 시작하는 사이 분리·종료됐으면(detach가 타이머를 이미 정리함) 주기 작업을 새로 만들지 않는다
     if (this.closing) return;
-    this.timers.push(setInterval(() => this.scheduleRefresh(0), POLL_MS));
+    this.timers.push(setInterval(() => this.pollTick(), POLL_MS));
     this.timers.push(setInterval(() => void this.pollTeam(), TEAM_POLL_MS));
     this.timers.push(setInterval(() => this.updateWorking(), 500));
     if (this.opts.hookCommand) this.timers.push(setInterval(() => void this.pollHooks(), HOOK_POLL_MS));
@@ -466,6 +490,9 @@ export class TabSession extends EventEmitter {
     // 칩을 바로 내려 두 번 눌러도 한 번만 실행되게 한다(입력 중 폴링이 지난 감시 상태로 칩을 되살리지 않게 감시도 새로)
     this.leadExited = false;
     this.leadSawProgram = false;
+    // 리드 대화 ID는 새 Claude가 뜬 뒤에야 바뀐다: 그 사이 끝난 프로세스의 기록(같은 ID)이 새 대화 값처럼 보이지 않게
+    const prevCtxMinAt = this.ctxMinAt;
+    this.ctxMinAt = Date.now();
     this.emitState();
     // 폴링 값은 최대 2초 늦다: 그 사이 칸에서 프로그램(직접 실행한 claude 등)이 떴으면 그 입력으로 들어가지 않게 지금 다시 확인
     const r = await this.cmd(`display-message -p -t ${lead} '#{pane_current_command}'`);
@@ -476,6 +503,9 @@ export class TabSession extends EventEmitter {
       log('info', `[${this.session}] lead restart skipped: pane ${lead} runs ${now || 'unknown'}${alive ? ', claude alive' : ''}`);
       // 칩은 내린 채 둔다. 확인만 실패했고 칸이 여전히 셸이면 다음 폴링에서 칩이 다시 뜬다
       this.leadSawProgram = true;
+      // 다시 시작하지 않았으니 살아 있는 리드의 기록을 다음 기록까지 숨기지 않는다
+      this.ctxMinAt = prevCtxMinAt;
+      this.emitState();
       return false;
     }
     // 사용자가 셸에서 다른 폴더로 옮겼어도 탭 폴더에서 시작한다. 폴더로 못 가면(삭제·끊긴 네트워크) -ErrorAction Stop이 같은 줄의 리드 명령을 막는다
@@ -501,6 +531,12 @@ export class TabSession extends EventEmitter {
     if (exited === this.leadExited) return;
     this.leadExited = exited;
     log('info', `[${this.session}] lead program ${exited ? 'exited' : 'running'} on ${this.leadPaneId} (${cmd}${alive ? ', claude alive' : ''})`);
+    // 손으로 다시 실행한 리드는 새 대화일 수 있다(--settings가 없으면 SessionStart hook도 없음): 리드 ID를 바로 다시 확인해
+    // 옛 대화의 ctx 기록이 ID 불일치로 숨게 한다. 바닥값(ctxMinAt)은 두지 않는다: 종료 판정이 되돌아온 같은 리드는 그대로 보여야 함
+    if (!exited) {
+      this.lastTeamPoll = 0;
+      void this.pollTeam();
+    }
     this.emitState();
   }
 
@@ -536,7 +572,12 @@ export class TabSession extends EventEmitter {
     const out: Record<string, unknown> = {};
     if (this.opts.hookCommand) out.hooks = this.hookSettings(this.opts.hookCommand);
     // 사용량 기록 전용: 스크립트가 stdout을 비워 statusline은 표시되지 않는다(사용자 statusLine 설정은 이 세션에서 가려짐)
-    if (statusLine) out.statusLine = { type: 'command', command: statusLine };
+    // 리드 칸 번호를 넘겨 리드만 ctx 파일을 쓰게 한다(--settings를 물려받은 팀원은 TMUX_PANE이 달라 건너뜀).
+    // %는 명령줄에서 셸 확장 대상이라 숫자만 넘긴다
+    const digits = /^%(\d+)$/.exec(this.leadPaneId ?? '')?.[1];
+    const command = statusLine && digits ? `${statusLine} "${this.ctxFile.replace(/\\/g, '/')}" ${digits}` : statusLine;
+    if (command !== statusLine) this.ctxWritable = true;
+    if (command) out.statusLine = { type: 'command', command };
     writeFileSync(this.hookSettingsFile, JSON.stringify(out, null, 2));
   }
 
@@ -1239,6 +1280,48 @@ export class TabSession extends EventEmitter {
     if (JSON.stringify(cache) !== JSON.stringify(this.labelCache)) {
       this.labelCache = cache;
       this.saveCache();
+    }
+  }
+
+  /** POLL_MS 회차: 칸 목록 맞추기와 리드 컨텍스트 읽기(타이머 하나로 같이). */
+  private pollTick(): void {
+    this.scheduleRefresh(0);
+    void this.pollCtx();
+  }
+
+  /**
+   * 리드 컨텍스트 기록 읽기(POLL_MS 회차마다, 비동기·한 번에 하나). 없으면(ENOENT) 비우고, 그 밖의 읽기 실패는 지난 값을 지킨다
+   * (잠김은 곧 풀린다). 화면 글자(정수)가 마지막으로 낸 상태와 달라질 때만 상태를 낸다. Never rejects.
+   */
+  private async pollCtx(): Promise<void> {
+    if (this.ctxPolling || this.closing || this.purpose !== 'conversation' || !this.ctxWritable) return;
+    this.ctxPolling = true;
+    try {
+      const t0 = Date.now();
+      let raw = '';
+      try {
+        raw = await readFile(this.ctxFile, 'utf8');
+        this.ctxRec = parseCtxRecord(raw);
+        this.ctxReadError = null;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? 'unknown';
+        if (code === 'ENOENT') {
+          this.ctxRec = null;
+          this.ctxReadError = null;
+        } else if (code !== this.ctxReadError) {
+          this.ctxReadError = code;
+          log('warn', `[${this.session}] lead context read failed: ${code}`);
+        }
+      }
+      const note = slowIoNote('lead context', Date.now() - t0, raw.length, 'async');
+      if (note) log('warn', `[${this.session}] ${note}`);
+      // 읽는 사이 분리·종료됐으면 닫힌 탭 상태를 다시 보내지 않는다. 읽는 사이 리드 ID가 바뀌어도 마지막으로 낸 값과 비교하므로 놓치지 않는다
+      const ctx = this.state().leadCtx;
+      if (!this.closing && (ctx === null ? null : Math.round(ctx)) !== this.ctxEmitted) this.emitState();
+    } catch (e) {
+      log('warn', `[${this.session}] lead context: ${errMsg(e)}`);
+    } finally {
+      this.ctxPolling = false;
     }
   }
 
