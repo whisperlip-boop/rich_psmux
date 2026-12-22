@@ -42,6 +42,33 @@ const RESIZE_DEBOUNCE_MS = 150;
 /** 검색 애드온이 세는 일치 수 상한(highlightLimit 기본값). 이 수에 닿으면 "+"를 붙인다. */
 const FIND_LIMIT = 1000;
 
+/**
+ * ⋮ 메뉴가 열린 동안만 창에 듣는다(탭 바 ▾ 메뉴와 같은 방식): 메뉴(⋮ 버튼 포함) 밖을 누르면 닫고, Esc는 닫고 ⋮ 버튼으로
+ * 포커스를 돌려주고(메뉴 항목이 사라지며 포커스가 body로 떨어지지 않게), 창이 포커스를 잃으면 닫는다.
+ * 바깥 누름은 막지 않아 누른 곳(터미널·입력창·다른 카드)의 동작은 그대로다. ⋮ 버튼 누름은 메뉴 안이라 버튼의 토글이 닫는다(닫혔다 다시 열리지 않게).
+ *
+ * Args:
+ *   win: 듣는 곳(window).
+ *   wrap: 메뉴와 ⋮ 버튼을 감싼 요소(지금 값).
+ *   close: 닫기. refocus가 true면 ⋮ 버튼으로 포커스를 돌려준다.
+ *
+ * Returns:
+ *   해제 함수(메뉴가 닫히거나 카드가 사라질 때 effect 정리로 부른다).
+ */
+export function watchMenuClose(win: Pick<Window, 'addEventListener' | 'removeEventListener'>, wrap: () => Node | null, close: (refocus: boolean) => void): () => void {
+  const onDown = (e: PointerEvent): void => { if (!wrap()?.contains(e.target as Node)) close(false); };
+  const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') close(true); };
+  const onBlur = (): void => close(false);
+  win.addEventListener('pointerdown', onDown);
+  win.addEventListener('keydown', onKey);
+  win.addEventListener('blur', onBlur);
+  return () => {
+    win.removeEventListener('pointerdown', onDown);
+    win.removeEventListener('keydown', onKey);
+    win.removeEventListener('blur', onBlur);
+  };
+}
+
 /** 팀원 카드. */
 export function Card(props: CardProps) {
   const { tabId, pane, active, disconnected, showInputBar } = props;
@@ -49,10 +76,19 @@ export function Card(props: CardProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   // 입력 막대를 숨기면 ⋮ 메뉴를 닫는다(키보드로 연 메뉴가 다시 켤 때 열린 채로 나타나지 않게)
   useEffect(() => { if (!showInputBar) setMenuOpen(false); }, [showInputBar]);
+  // 바깥 누름·Esc·창 포커스 잃음에 닫는다. 열린 동안만 듣는다(카드가 많아도 듣는 곳은 열린 메뉴 하나뿐)
+  useEffect(() => {
+    if (!menuOpen) return;
+    return watchMenuClose(window, () => menuRef.current, (refocus) => {
+      setMenuOpen(false);
+      if (refocus) menuBtnRef.current?.focus();
+    });
+  }, [menuOpen]);
   const [sending, setSending] = useState(false);
   const paneId = pane.paneId;
   // 이벤트·비동기 경로에서 최신 값을 쓰기 위한 참조
@@ -365,7 +401,7 @@ export function Card(props: CardProps) {
             </div>
           </div>
           <button class="send-btn" disabled={sending || empty || noInput} onClick={() => void send()}>Send <span class="send-btn__key" aria-hidden="true">↵</span></button>
-          <div class="menu">
+          <div class="menu" ref={menuRef}>
             <button ref={menuBtnRef} class="icon-btn" title={t('card.menu')} aria-label={t('card.menu')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
               <Icon d="M12 5h.01M12 12h.01M12 19h.01" width={3} />
             </button>
