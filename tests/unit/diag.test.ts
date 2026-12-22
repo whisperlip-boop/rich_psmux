@@ -11,6 +11,27 @@ import { homeMask } from '../../src/main/logger';
 const logs: string[] = [];
 vi.mock('../../src/main/logger', async (orig) => ({ ...(await orig<typeof import('../../src/main/logger')>()), log: (l: string, m: string) => void logs.push(`${l} ${m}`), errMsg: (e: unknown) => String(e) }));
 
+/**
+ * 같은 일을 여러 번 돌려 이 프로세스가 쓴 CPU 시간(user+system, ms)의 최솟값과 그 결과를 돌려준다. 선형성 검사는 알고리즘 비용을
+ * 재야 하는데, 벽시계 시간은 부하가 큰 전체 실행에서 CPU를 기다린 시간까지 더해 선형 코드도 상한을 넘는다(5번 중 가장 빠른 것도
+ * 788 ms로 잰 적이 있다). CPU 시간은 기다린 시간을 세지 않는다. 이차·되짚기 코드는 CPU를 계속 쓰므로 상한을 넘는다.
+ * 한 번이 상한의 4배를 넘으면 더 돌리지 않는다(진짜 회귀는 한 번에 실패하고, 반환값도 상한을 넘는다).
+ * (vitest 기본 forks 풀이라 테스트 파일마다 프로세스가 따로다. 해상도는 약 15 ms.)
+ */
+function bestCpuMs<T>(runs: number, limitMs: number, fn: () => T): { ms: number; out: T } {
+  let ms = Infinity;
+  let out!: T;
+  for (let i = 0; i < runs; i++) {
+    const c0 = process.cpuUsage();
+    out = fn();
+    const c = process.cpuUsage(c0);
+    const one = (c.user + c.system) / 1000;
+    ms = Math.min(ms, one);
+    if (one > 4 * limitMs) break;
+  }
+  return { ms, out };
+}
+
 describe('lagReportDue', () => {
   it('reports only lags above the threshold', () => {
     expect(lagReportDue(LAG_REPORT_MS, 100_000, 0)).toBe(false);
@@ -548,13 +569,13 @@ describe('diagnostics export', () => {
   });
 
   it('secretMask stays linear on long runs of words joined by - or . (no quadratic backtracking)', () => {
-    // 약 4 MiB: 예전 키 규칙(시작점마다 40자 되짚기)이면 1 s를 넘는 크기, 고친 뒤에는 수십 ms
+    // 약 4 MiB: 예전 키 규칙(시작점마다 40자 되짚기)이면 1 s를 넘는 크기, 고친 뒤에는 수십 ms. CPU 시간(5번 중 최솟값, bestCpuMs)으로 잰다
     const MB4 = 4 * 1024 * 1024;
     for (const unit of ['a', 'passwor', 'a_', 'token', 'a-', 'a.', 'eyJ-']) {
       const run = unit.repeat(Math.ceil(MB4 / unit.length));
-      const t0 = performance.now();
-      expect(secretMask(run)).toBe(run);
-      expect(performance.now() - t0).toBeLessThan(500);
+      const { ms, out } = bestCpuMs(5, 500, () => secretMask(run));
+      expect(out).toBe(run);
+      expect(ms, unit).toBeLessThan(500);
     }
   });
 
@@ -619,7 +640,7 @@ describe('diagnostics export', () => {
   });
 
   it('secretMask stays linear on long quoted values and runs of quoted keys', () => {
-    // 1 MiB에 2 s: 선형이면 가장 느린 것(콜백이 많은 token=" 줄)도 70 ms 안팎이라 부하에도 10배 넘게 여유, 이차면 수 분
+    // 1 MiB에 2 s: 선형이면 가장 느린 것(콜백이 많은 token=" 줄)도 70 ms 안팎이라 부하에도 10배 넘게 여유, 이차면 수 분. CPU 시간(bestCpuMs)으로 잰다
     const MB1 = 1024 * 1024;
     const LIMIT_MS = 2000;
     for (const [run, want] of [
@@ -630,9 +651,9 @@ describe('diagnostics export', () => {
       ['token="'.repeat(150_000), 'token="<redacted>"'.repeat(75_000)],
       [`token='${"\\'".repeat(MB1 / 2)}`, "token='<redacted>"],
     ]) {
-      const t0 = performance.now();
-      expect(secretMask(run)).toBe(want);
-      expect(performance.now() - t0).toBeLessThan(LIMIT_MS);
+      const { ms, out } = bestCpuMs(3, LIMIT_MS, () => secretMask(run));
+      expect(out).toBe(want);
+      expect(ms, want.slice(0, 20)).toBeLessThan(LIMIT_MS);
     }
   });
 

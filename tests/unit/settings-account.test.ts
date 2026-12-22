@@ -6,7 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { listProjectJsonl, projectsDir, readAccount, resolveProjects, setClaudeHomeForTest, setProjectsDir } from '../../src/main/claudeHome';
 import { HistoryIndexer } from '../../src/main/history/indexer';
-import { asarUnpackedPath, cleanEnv, executableExists, probe, probeDir, probeExecutable } from '../../src/main/psmux/env';
+import { asarUnpackedPath, cleanEnv, executableExists, probe, probeDir, probeExecutable, type PathProbe } from '../../src/main/psmux/env';
 import { shellMatches, shellOptionPath } from '../../src/main/psmux/panes';
 import { classifySessions } from '../../src/main/psmux/sessionName';
 import { DEFAULT_SETTINGS, diffFromDefaults, inQuietHours, leadCommandError, noticeAllowed, normalizeSettings, quietHoursError, validateSettings, type PathChecks } from '../../src/main/settings';
@@ -258,7 +258,11 @@ describe('history folder switch', () => {
     conv(join(b, 'D--q'), 2, 'in B');
     conv(join(c, 'D--r'), 3, 'in C');
     setProjectsDir(a);
-    const ix = new HistoryIndexer(join(tmp, 'ix-cache.json'));
+    // 캐시 파일은 이 테스트의 대상이 아니다(저장·불러오기는 history-indexer.test.ts). 다시 시작할 때마다 stop()이 캐시를 동기로 저장하는데(쓰기 + renameSync),
+    // 방금 쓴 ix-cache.json 위로 저장하면 Windows에서 부하가 클 때 18~20 s 동안 이벤트 루프가 막힌다(실측: renameSync 구간. 쓰기·rename 중 어느 쪽 탓인지는 확인 못 함). 저장이 곧바로 실패하는
+    // 자리(폴더 자리에 파일이 있음)에 두면 저장 실패는 로그만 남기고 넘어가 이 파일 시스템 지연을 타지 않는다
+    writeFileSync(join(tmp, 'no-cache-dir'), '');
+    const ix = new HistoryIndexer(join(tmp, 'no-cache-dir', 'ix-cache.json'));
     try {
       await ix.start();
       expect(ix.items().map((i) => i.sessionId)).toEqual([sid(1)]);
@@ -296,14 +300,22 @@ describe('path probe timeouts, single lead command, path normalization', () => {
     expect(r.errors.psmuxPath).toMatch(/확인할 수 없습니다.*응답 없음/);
     expect(r.errors.historyDir).toMatch(/확인할 수 없습니다.*응답 없음/);
   });
-  it('the three path checks run concurrently (total wait ≈ one timeout, not three)', async () => {
-    const slowFsx: PathChecks = {
-      isFile: () => new Promise((res) => setTimeout(() => res('timeout'), 100)),
-      isDir: () => new Promise((res) => setTimeout(() => res('timeout'), 100)),
-    };
-    const t0 = Date.now();
-    await check({ ...valid, psmuxPath: 'C:\\a\\psmux.exe', pwshPath: 'C:\\a\\pwsh.exe', historyDir: 'C:\\a\\h' }, slowFsx);
-    expect(Date.now() - t0).toBeLessThan(250);
+  it('the three path checks run concurrently (all started before the first one answers)', async () => {
+    // 시계 대신 순서로 확인한다: 확인을 붙들어 두고 마이크로태스크를 비운 뒤 셋 다 시작됐는지 본다(차례로 하면 하나뿐)
+    const started: string[] = [];
+    const release: (() => void)[] = [];
+    const hold = (p: string): Promise<PathProbe> => new Promise((res) => {
+      started.push(p);
+      release.push(() => res('timeout'));
+    });
+    const held: PathChecks = { isFile: hold, isDir: hold };
+    const done = check({ ...valid, psmuxPath: 'C:\\a\\psmux.exe', pwshPath: 'C:\\a\\pwsh.exe', historyDir: 'C:\\a\\h' }, held);
+    await new Promise((res) => setImmediate(res));
+    expect(started.sort()).toEqual(['C:\\a\\h', 'C:\\a\\psmux.exe', 'C:\\a\\pwsh.exe']);
+    for (const go of release) go();
+    const r = await done;
+    expect(r.values).toBeNull();
+    expect(Object.keys(r.errors).sort()).toEqual(['historyDir', 'psmuxPath', 'pwshPath']);
   });
   it('lead command must be a single command', async () => {
     for (const bad of ['claude; Write-Host done', 'claude && x', 'claude || x', 'claude | Out-Null', 'claude `\n x', 'a`b', 'claude\rx', 'claude --agent ceo # note', 'claude #x']) {

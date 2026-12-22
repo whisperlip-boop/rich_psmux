@@ -17,7 +17,10 @@ Recorded at the 1.1.3 release (2026-12-15). Line numbers in entries marked done 
   crash are lost (the hang-watch worker still writes its own lines); a batch already being written at quit can land
   after the lines `flushLogSync` writes, or be lost if the process ends first. A stalled hook read holds that tab's
   input chain (`typeText` and queued input wait for the read in flight), so file-drop text and later card input for
-  that tab wait until the disk answers; 1.1.5 froze the whole window in the same case.
+  that tab wait until the disk answers; 1.1.5 froze the whole window in the same case. In a deliberately overloaded test
+  run (2026-12-22) `history index save` (`saveCache`, `src/main/history/indexer.ts`) blocked the event loop for 18-20 s;
+  `stop()` also saves synchronously on every history-folder switch and on quit. Cause not verified (the write or the
+  rename; on-access scanning is a guess); no field evidence yet.
 - **Launch against a hung instance** (R2a done in 1.1.4): the refused launch shows a "not responding" notice and
   quits; nothing is killed (`acquireSingleInstanceLock`, `lockNoAnswer`, `src/main/index.ts:2062`). Still open: any
   automatic handling of the hung instance, not without knowing what it does to the running sessions.
