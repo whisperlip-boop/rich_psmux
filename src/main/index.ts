@@ -39,7 +39,7 @@ import {
 } from './history/running';
 import { webUrl } from './externalUrl';
 import { errMsg, flushLog, flushLogSync, initLogger, log, slowIoNote } from './logger';
-import { hasSession, psmuxCli } from './psmux/cli';
+import { checkSession, hasSession, psmuxCli } from './psmux/cli';
 import { asarUnpackedPath, cleanEnv, probeDir, probeExecutable, resolveClaude, resolveNode, resolvePsmux, resolveWinget, unreachableMsg, unreachableReason } from './psmux/env';
 import { ensureExecShim, isWindowsPowerShell, policyBlocksShim, readExecutionPolicy } from './psmux/execShim';
 import { TabSession, type TabState } from './psmux/sessionManager';
@@ -1413,7 +1413,8 @@ async function closeTab(t: TabSession, terminate: boolean): Promise<boolean> {
     t.detach();
     const psmux = await resolvePsmux(settings.get().psmuxPath);
     // 끝난 세션의 탭을 닫으면(세션 없음 확인) 그 앱 파일도 정리
-    if (t.state().status === 'ended' && psmux && !(await hasSession(psmux, t.session))) {
+    // 확인하지 못한 경우(시간 초과 등)는 세션이 살아 있을 수 있으므로 앱 파일·탭 기록을 지우지 않는다
+    if (t.state().status === 'ended' && psmux && (await checkSession(psmux, t.session)) === 'missing') {
       removeSessionFiles(dataDir, t.session);
       uiStore.removeTab(t.session);
     }

@@ -20,7 +20,7 @@ import { pidOwnAlive } from '../history/running';
 import { errMsg, log, slowIoNote } from '../logger';
 import { applyHookRecord, emptyHookState, parseHookLine, type HookRecord, type HookState } from '../teams/hookState';
 import { fallbackLabel, leadNameFromCommand, resolveLabels, teamNameFor, type PaneLabel, type TeamConfig } from '../teams/paneMapper';
-import { hasSession, psmuxCli } from './cli';
+import { checkSession as checkSessionPresence, psmuxCli } from './cli';
 import { cleanEnv, probeDir, unreachableMsg } from './env';
 import { ensureExecShim, envPath, sessionPath } from './execShim';
 import { OutputBatcher } from './outputBatcher';
@@ -200,6 +200,8 @@ export class TabSession extends EventEmitter {
   private shimPending: Promise<void> | null = null;
   private closing = false;
   private reconnectDelay = 1000;
+  /** 재연결 루프가 돌고 있는지(루프·제어 클라이언트가 둘 이상 생기지 않게 하는 보호). */
+  private reconnecting = false;
   /** 설정한 셸을 이 세션에 적용하지 못했을 때 사용자 안내(한국어). 적용됐거나 설정이 없으면 null. */
   shellWarning: Msg | null = null;
 
@@ -395,8 +397,12 @@ export class TabSession extends EventEmitter {
       if (fresh) await this.kill();
       throw e;
     }
-    // 시작하는 사이 분리·종료됐으면(detach가 타이머를 이미 정리함) 주기 작업을 새로 만들지 않는다
-    if (this.closing) return;
+    this.startTimers();
+  }
+
+  /** 주기 작업 시작. 시작하는 사이 분리·종료됐으면(detach가 타이머를 이미 정리함) 새로 만들지 않고, 이미 돌고 있으면 겹치지 않는다. */
+  private startTimers(): void {
+    if (this.closing || this.timers.length > 0) return;
     this.timers.push(setInterval(() => this.pollTick(), POLL_MS));
     this.timers.push(setInterval(() => void this.pollTeam(), TEAM_POLL_MS));
     this.timers.push(setInterval(() => this.updateWorking(), 500));
@@ -437,7 +443,7 @@ export class TabSession extends EventEmitter {
     }
     log('warn', `[${this.session}] shell not applied: expected ${shell}, pane runs ${current || 'unknown'}`);
     // 지정한 실행 파일이 바로 끝나면(셸이 아님 등) 하나뿐인 칸이 닫혀 세션이 사라진다 → 원인을 알리고 실패 처리
-    if (!(await hasSession(p, this.session))) {
+    if ((await checkSessionPresence(p, this.session)) === 'missing') {
       this.shellWarning = msg('sess.shellClosed', { shell });
       throw new Error(resolveMsg(this.shellWarning));
     }
@@ -642,9 +648,14 @@ export class TabSession extends EventEmitter {
 
   /** control mode 연결. checkSession이 false면 has-session을 건너뛴다(시작 복원의 첫 연결만, SessionOptions.listed). */
   private async connect(checkSession = true): Promise<void> {
-    if (checkSession && !(await hasSession(this.opts.psmux, this.session))) {
-      this.setStatus('ended', msg('sess.gone'));
-      throw new Error(tr('sess.notFound', { name: this.session }));
+    if (checkSession) {
+      const presence = await checkSessionPresence(this.opts.psmux, this.session);
+      if (presence === 'missing') {
+        this.setStatus('ended', msg('sess.gone'));
+        throw new Error(tr('sess.notFound', { name: this.session }));
+      }
+      // 확인하지 못했으면(시간 초과 등) 없다고 단정하지 않고 연결도 하지 않는다: 호출부가 다시 시도한다
+      if (presence === 'unknown') throw new Error('could not confirm that the session exists');
     }
     // has-session을 기다리는 사이 분리·종료(업데이트 전 세션 닫기 등)됐으면 -CC 프로세스를 띄우지 않는다
     if (this.closing) throw new Error('detached while connecting');
@@ -689,29 +700,74 @@ export class TabSession extends EventEmitter {
     if (this.client !== c || this.closing) return;
     this.client = null;
     this.setStatus('reconnecting', msg('sess.reconnecting', { reason }));
-    while (!this.closing) {
-      await new Promise<void>((r) => {
-        const t = setTimeout(() => { this.wakeReconnect = null; r(); }, this.reconnectDelay);
-        this.wakeReconnect = () => { clearTimeout(t); this.wakeReconnect = null; r(); };
-      });
-      this.reconnectDelay = Math.min(this.reconnectDelay * 2, 10000);
-      if (this.closing) return;
-      try {
-        if (!(await hasSession(this.opts.psmux, this.session))) {
-          this.setStatus('ended', msg('sess.ended'));
-          this.stopTimers();
-          return;
+    // 이미 재연결이 돌고 있으면(시도 중 새 연결이 다시 끊김) 그쪽이 이번 시도를 실패로 보고 이어서 다시 시도한다: 루프를 겹치지 않는다
+    if (this.reconnecting) return;
+    await this.reconnectLoop(false);
+  }
+
+  /**
+   * 재연결 루프(세션이 없다고 확인되거나 연결될 때까지, 백오프). 한 번에 하나만 돈다.
+   *
+   * Args:
+   *   manual: 카드 [다시 연결]로 끝남(ended) 상태에서 시작: 기다리지 않고 바로 1회 시도하고, 세션 확인 불가·연결 실패면
+   *     상태를 그대로(ended) 두고 멈춘다(다시 누르면 재시도). 그 사이 연결이 다시 끊겨 reconnecting이 되면 일반 루프로 이어간다.
+   */
+  private async reconnectLoop(manual: boolean): Promise<void> {
+    this.reconnecting = true;
+    try {
+      let immediate = manual;
+      while (!this.closing) {
+        if (!immediate) {
+          await new Promise<void>((r) => {
+            const t = setTimeout(() => { this.wakeReconnect = null; r(); }, this.reconnectDelay);
+            this.wakeReconnect = () => { clearTimeout(t); this.wakeReconnect = null; r(); };
+          });
+          this.reconnectDelay = Math.min(this.reconnectDelay * 2, 10000);
+          if (this.closing) return;
         }
-        await this.connect();
-        await this.refresh();
-        // 크기를 먼저 맞추고(줄바꿈이 바뀌므로) 그다음 캡처한다
-        await this.reapplySizes();
-        await Promise.all([...this.panes.keys()].map((p) => this.resyncAfterReconnect(p)));
-        log('info', `[${this.session}] reconnected`);
-        return;
-      } catch (e) {
-        log('warn', `[${this.session}] reconnect failed: ${errMsg(e)}`);
+        immediate = false;
+        if ((await this.reconnectOnce()) !== 'retry') return;
+        if (manual && this.status !== 'reconnecting') return;
       }
+    } finally {
+      this.reconnecting = false;
+    }
+  }
+
+  /**
+   * 재연결 1회: 존재 확인 → 연결 → 칸 목록 → 크기·화면 재동기화.
+   *
+   * Returns:
+   *   connected: 연결됨. ended: 세션이 없다고 확인돼 탭을 끝냄. retry: 확인 불가·연결 실패(없다고 단정할 수 없으므로 다시 시도).
+   */
+  private async reconnectOnce(): Promise<'connected' | 'ended' | 'retry'> {
+    try {
+      // 확인하지 못했으면(시간 초과 등 이유는 checkSession이 로그) 세션이 살아 있을 수 있으므로 끝내지도 연결하지도 않는다(없는 이름으로 -CC 연결은 새 세션을 만든다)
+      const presence = await checkSessionPresence(this.opts.psmux, this.session);
+      if (presence === 'unknown') return 'retry';
+      if (presence === 'missing') {
+        log('info', `[${this.session}] reconnect: psmux session no longer exists, tab ended`);
+        this.setStatus('ended', msg('sess.ended'));
+        this.stopTimers();
+        return 'ended';
+      }
+      await this.connect(false);
+      await this.refresh();
+      // 크기를 먼저 맞추고(줄바꿈이 바뀌므로) 그다음 캡처한다
+      await this.reapplySizes();
+      await Promise.all([...this.panes.keys()].map((p) => this.resyncAfterReconnect(p)));
+      // 위 await 중 새 연결이 다시 끊겼으면 성공이 아니다(그 끊김은 이 루프가 이어받는다)
+      if (!this.client && !this.closing) throw new Error('connection lost during reconnect');
+      // 끝남 상태에서 멈췄던 주기 작업을 다시 시작한다(끊김 중 재연결은 멈추지 않았으므로 겹치지 않음)
+      this.startTimers();
+      log('info', `[${this.session}] reconnected`);
+      return 'connected';
+    } catch (e) {
+      log('warn', `[${this.session}] reconnect failed: ${errMsg(e)}`);
+      // 연결된 뒤에 실패했으면 이 시도가 연 클라이언트가 남아 다음 시도가 덮어쓰며 새지 않게 닫는다
+      // (닫으면 onDisconnected가 client를 비우고 reconnecting으로 바꾸며, 루프가 돌고 있어 새 루프는 생기지 않는다)
+      this.client?.close('reconnect failed after connect');
+      return 'retry';
     }
   }
 
@@ -1438,10 +1494,18 @@ export class TabSession extends EventEmitter {
     this.timers = [];
   }
 
-  /** 재연결 대기 중이면 기다리지 않고 바로 다시 시도한다(카드 [다시 연결] 버튼). */
+  /**
+   * 카드 [다시 연결] 버튼. 재연결 대기 중이면 기다리지 않고 바로 다시 시도하고, 루프가 없는 끝남(ended) 상태면
+   * 실제로 1회 시도한다(세션이 정말 없으면 그대로 ended). 종료·분리 중이거나 이미 시도 중이면 아무것도 하지 않는다.
+   */
   reconnectNow(): void {
     this.reconnectDelay = 1000;
-    this.wakeReconnect?.();
+    if (this.reconnecting) {
+      this.wakeReconnect?.();
+      return;
+    }
+    if (this.closing || this.terminating || this.client || this.status !== 'ended') return;
+    void this.reconnectLoop(true);
   }
 
   /** 현재 control mode 프로세스 ID(통합 테스트에서 끊김 재현용). */
@@ -1465,7 +1529,8 @@ export class TabSession extends EventEmitter {
     const r = await psmuxCli(this.opts.psmux, ['kill-session', '-t', this.session]);
     log('info', `[${this.session}] kill-session code=${r.code}`);
     // 세션이 남아 있으면 앱 파일을 지우지 않는다(다음 실행 때 복원·정리 대상)
-    if (!(await hasSession(this.opts.psmux, this.session))) removeSessionFiles(this.opts.dataDir, this.session);
+    // 확인하지 못한 경우(unknown)도 지우지 않는다
+    if ((await checkSessionPresence(this.opts.psmux, this.session)) === 'missing') removeSessionFiles(this.opts.dataDir, this.session);
   }
 
   /**
