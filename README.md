@@ -22,7 +22,7 @@ What it does **not** do:
 
 - It does not call the Anthropic API directly and has no conversation engine of its own. It does not handle authentication or billing itself.
   - Exceptions: a usage query (`GET /api/oauth/usage`) once at startup (when logged in) and when you click the usage **↻** button, and login/logout, which simply runs the Claude Code CLI (`claude auth login/logout/status`).
-- No other network access, except the update check (see **Check for Updates** below): only when you click **Check for Updates** or turn on **Check for updates at startup**, the app reads the latest version string from the npm registry (Claude Code) and GitHub Releases (Rich psmux, and Pixel psmux when that add-on is installed) and runs `winget list` locally. No tokens or user data are sent.
+- No other network access, except the update check (see **Check for Updates** below): only when you click **Check for Updates** or turn on **Check for updates at startup**, the app reads the latest version string from the npm registry (Claude Code) and GitHub Releases (Rich psmux, and Pixel psmux when that add-on is installed) and runs `winget list` for PowerShell 7 and psmux. winget itself then contacts Microsoft's servers (the winget package index at `cdn.winget.microsoft.com` and the Microsoft Store catalog) and sends them the package Id and your region code. The app sends no tokens or user data.
 - Files under `~/.claude` are **read only** (conversation history, team configuration, account email/organization, and the login token when usage is queried). The token is never stored, logged, or refreshed.
   - Exception: **deleting** a conversation (after confirmation) moves its `.jsonl` file and conversation folder to the Windows Recycle Bin (never a permanent delete).
 
@@ -57,7 +57,7 @@ What it does **not** do:
   - Updating PowerShell 7 or psmux requires closing **all** running psmux sessions, including ones opened outside the app; the app asks first ("Close and Continue") and conversation history is kept.
   - After a Claude Code update, open sessions use the new version only after they restart.
   - The Rich psmux row only opens the GitHub release page in your browser; the app does not download or install itself. The same goes for the Pixel psmux row, which appears only when that add-on is installed.
-  - Optional **Check for updates at startup** (Settings → **Updates**, off by default): checks once at startup and shows a banner when updates are available. It connects to the npm registry and GitHub Releases and runs winget; nothing else.
+  - Optional **Check for updates at startup** (Settings → **Updates**, off by default): checks once at startup and shows a banner when updates are available. It connects to the npm registry and GitHub Releases and runs winget (which contacts Microsoft's servers, as described above); nothing else.
 - **Logs** — account **⋯** → **About** → **Open Log Folder**, or **Export Diagnostics…** to save a text report of the local logs for troubleshooting (user folder, credentials, typed text and pane content are masked or left out). Crash dumps are kept on this PC only and never uploaded.
 - **31 UI languages** — see below.
 
@@ -303,7 +303,7 @@ Rich psmux는 psmux에서 돌아가는 Claude Code **Agent Teams**를 데스크�
 
 - Anthropic API를 직접 부르지 않고 자체 대화 엔진도 없습니다. 예외: 사용량 조회 `GET /api/oauth/usage`(기동 시 1회 + ↻ 클릭 시), 로그인·로그아웃은 `claude auth login/logout/status` CLI 실행.
 - `~/.claude`는 읽기만 합니다. 예외: 대화 삭제 시 확인 후 `.jsonl`과 대화 폴더를 Windows 휴지통으로 옮김(영구 삭제 없음).
-- 그 밖의 네트워크 접속은 업데이트 확인뿐입니다: **업데이트 확인**을 누르거나 **시작 시 업데이트 확인**을 켰을 때만 npm registry(Claude Code)·GitHub Releases(Rich psmux, 설치돼 있으면 Pixel psmux)에서 최신 버전 문자열을 읽고 `winget list`를 실행합니다(토큰·사용자 데이터 전송 없음).
+- 그 밖의 네트워크 접속은 업데이트 확인뿐입니다: **업데이트 확인**을 누르거나 **시작 시 업데이트 확인**을 켰을 때만 npm registry(Claude Code)·GitHub Releases(Rich psmux, 설치돼 있으면 Pixel psmux)에서 최신 버전 문자열을 읽고 PowerShell 7·psmux에 대해 `winget list`를 실행합니다. 이때 winget이 Microsoft 서버(winget 패키지 색인 `cdn.winget.microsoft.com`, Microsoft Store 카탈로그)에 접속해 패키지 Id와 지역 코드를 보냅니다. 앱은 토큰·사용자 데이터를 보내지 않습니다.
 - UI 언어 31개 지원: 계정 ⋯ → **언어…**에서 선택하면 재시작 없이 바로 바뀝니다(기본값은 Windows 표시 언어).
 
 ### 사전 준비
